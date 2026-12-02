@@ -1,0 +1,8 @@
+{
+  "appId": "com.bluegoestomexico.game",
+  "appName": "Blue Goes to Mexico",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#0e1017"
+  }
+}
