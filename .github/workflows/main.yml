@@ -12,14 +12,25 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+      - name: Prepare Web Assets & Audio Folder
+        run: |
+          mkdir -p www/audio
+          if [ -f index.html ] && [ ! -f www/index.html ]; then cp index.html www/index.html; fi
+          if [ -f red_box_run.html ] && [ ! -f www/index.html ]; then cp red_box_run.html www/index.html; fi
+          for f in *.mp3 www/*.mp3; do
+            if [ -f "$f" ]; then cp "$f" www/audio/; fi
+          done
+          ls -la www www/audio
       - name: Install Capacitor & Generate Android Project
         run: |
           npm install
           npx cap add android
           npx cap sync android
-          mkdir -p android/app/src/main/res/mipmap-xxxhdpi
-          cp icon.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
-          cp icon.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
+          if [ -f icon.png ]; then
+            mkdir -p android/app/src/main/res/mipmap-xxxhdpi
+            cp icon.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+            cp icon.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
+          fi
       - name: Build Android Debug APK
         run: |
           cd android
