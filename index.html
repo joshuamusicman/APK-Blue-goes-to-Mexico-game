@@ -452,6 +452,39 @@
         osc.frequency.setValueAtTime(783.99, now + 0.36); osc.frequency.setValueAtTime(1046.5, now + 0.54);
         g.gain.setValueAtTime(0.32 * sfxVolume, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.92);
         osc.start(now); osc.stop(now + 0.93);
+      } else if (kind === "swig") {
+        // Two quick bubbly rising gulps
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(240, now);
+        osc.frequency.linearRampToValueAtTime(560, now + 0.12);
+        osc.frequency.setValueAtTime(270, now + 0.16);
+        osc.frequency.linearRampToValueAtTime(640, now + 0.29);
+        g.gain.setValueAtTime(0.24 * sfxVolume, now);
+        g.gain.setValueAtTime(0.04 * sfxVolume, now + 0.13);
+        g.gain.setValueAtTime(0.26 * sfxVolume, now + 0.16);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+        osc.start(now); osc.stop(now + 0.35);
+      } else if (kind === "fire_burp") {
+        // Low comical burp rumble + fiery noise whoosh
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(118, now);
+        osc.frequency.exponentialRampToValueAtTime(68, now + 0.36);
+        g.gain.setValueAtTime(0.22 * sfxVolume, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+        osc.start(now); osc.stop(now + 0.39);
+        const bufLen = Math.floor(audioCtx.sampleRate * 0.38);
+        const nBuf = audioCtx.createBuffer(1, bufLen, audioCtx.sampleRate);
+        const data = nBuf.getChannelData(0);
+        for (let i = 0; i < bufLen; i++) data[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * (i / bufLen));
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = nBuf;
+        const filt = audioCtx.createBiquadFilter();
+        filt.type = "bandpass"; filt.frequency.setValueAtTime(820, now); filt.Q.value = 0.9;
+        const ng = audioCtx.createGain();
+        ng.gain.setValueAtTime(0.32 * sfxVolume, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+        noise.connect(filt); filt.connect(ng); ng.connect(audioCtx.destination);
+        noise.start(now);
       }
     } catch (_) {}
   }
@@ -1536,106 +1569,292 @@
     }
   }
 
+  function _blendHexToRed(hexCol, k) {
+    if (!hexCol || hexCol[0] !== "#" || hexCol.length < 7) return hexCol;
+    const r = parseInt(hexCol.slice(1, 3), 16), g = parseInt(hexCol.slice(3, 5), 16), b = parseInt(hexCol.slice(5, 7), 16);
+    const nr = Math.round(r + (242 - r) * k);
+    const ng = Math.round(g + (64 - g) * k);
+    const nb = Math.round(b + (58 - b) * k);
+    return `rgb(${nr},${ng},${nb})`;
+  }
+
+  function _drawMiniRedBottle(c, x, y, angRad, sc, alpha) {
+    c.save();
+    c.globalAlpha = Math.max(0, Math.min(1, alpha));
+    c.translate(x, y);
+    c.rotate(angRad);
+    c.scale(sc, sc);
+    // Neck + shoulder + body (tightly connected, crisp HD vector!)
+    c.fillStyle = "#8a1210";
+    rr(c, -3.5, -13, 7, 7, 1.5); c.fill();
+    c.beginPath();
+    c.moveTo(-3.5, -6); c.lineTo(3.5, -6); c.lineTo(7, -1); c.lineTo(-7, -1); c.closePath();
+    c.fillStyle = "#e42622"; c.fill();
+    rr(c, -7, -2, 14, 15, 4); c.fillStyle = "#a81816"; c.fill();
+    rr(c, -6, -1.5, 12, 13.5, 3.5); c.fillStyle = "#e42622"; c.fill();
+    // Specular highlight
+    rr(c, -4.6, -0.5, 3.2, 10.5, 1.5); c.fillStyle = "rgba(255,215,195,0.62)"; c.fill();
+    // Connected gold wax cap (zero gap)
+    rr(c, -4.6, -15.5, 9.2, 4, 1.5); c.fillStyle = "#ffbc30"; c.fill();
+    c.strokeStyle = "#80340e"; c.lineWidth = 1; c.stroke();
+    // Cream chili label
+    rr(c, -5.2, 2, 10.4, 7.5, 1.8); c.fillStyle = "#fff6da"; c.fill();
+    c.strokeStyle = "#a41814"; c.lineWidth = 0.9; c.stroke();
+    // Mini chili inside label
+    c.fillStyle = "#e4221c";
+    c.beginPath(); c.ellipse(-0.4, 5.8, 3.2, 1.6, -0.2, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = "#226e1a"; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(2, 5); c.lineTo(3.5, 3.6); c.stroke();
+    // Glass rim
+    c.strokeStyle = "rgba(255,255,255,0.75)"; c.lineWidth = 0.9;
+    rr(c, -7, -2, 14, 15, 4); c.stroke();
+    c.restore();
+  }
+
   function drawDetailedCharacter(c, cx, cy, sz, color, opts = {}) {
     const {
       hat = "None", eyesDir = 1, lookY = 0, angry = false, happy = false,
       mustache = false, shouting = false, frame = 0, moving = false,
-      castArm = false, sweat = false, scaleX = 1, scaleY = 1
+      castArm = false, sweat = false, scaleX = 1, scaleY = 1,
+      cuteBlue = false, swigT = 0
     } = opts;
 
+    const ink = "#0e141e";
+    const swigActive = (swigT > 0 && swigT < 1);
+    const isCute = (cuteBlue && !angry && !mustache);
+
+    // Red heat flush intensity after drinking hot sauce (0.48 -> 0.98)
+    let flushAmt = 0;
+    if (swigActive) {
+      if (swigT >= 0.48 && swigT < 0.62) flushAmt = (swigT - 0.48) / 0.14;
+      else if (swigT >= 0.62 && swigT < 0.86) flushAmt = 1.0 - ((swigT - 0.62) / 0.24) * 0.25;
+      else if (swigT >= 0.86 && swigT < 0.98) flushAmt = 0.75 * (1.0 - (swigT - 0.86) / 0.12);
+    }
+
+    // Bounce / recoil during gulp & fire burp
+    let swigBob = 0, swigRecoil = 0;
+    if (swigActive) {
+      if (swigT >= 0.16 && swigT <= 0.48) {
+        const gu = (swigT - 0.16) / 0.32;
+        swigBob = -(1 + Math.abs(Math.sin(gu * Math.PI * 2)) * 2.0);
+      } else if (swigT >= 0.62 && swigT <= 0.86) {
+        const bu = (swigT - 0.62) / 0.24;
+        swigRecoil = -Math.sin(bu * Math.PI) * 3.0;
+        swigBob = -Math.sin(bu * Math.PI) * 2.0;
+      }
+    }
+
+    const bodyCol = flushAmt > 0.01 ? _blendHexToRed(color, flushAmt * 0.58) : color;
+
     c.save();
-    c.translate(cx, cy);
+    c.translate(cx + swigRecoil, cy + swigBob);
     c.scale(scaleX, scaleY);
 
     const w = sz, h = sz, x = -w / 2, y = -h / 2;
 
     // Ground drop shadow
     c.fillStyle = "rgba(10,8,12,0.36)";
-    c.beginPath(); c.ellipse(0, h / 2 + 2, w * 0.48, h * 0.16, 0, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.ellipse(-swigRecoil, h / 2 + 2 - swigBob, w * 0.48, h * 0.16, 0, 0, Math.PI * 2); c.fill();
 
-    // Animated little feet
+    // Animated little feet with dark ink outline
     const step = moving ? Math.sin(frame * 0.42) * 3 : 0;
-    c.fillStyle = "#181a24";
-    rr(c, -w * 0.32, h / 2 - 2 + step, w * 0.24, Math.max(3, h * 0.14), 2); c.fill();
-    rr(c, w * 0.08, h / 2 - 2 - step, w * 0.24, Math.max(3, h * 0.14), 2); c.fill();
+    c.fillStyle = "#1a2030";
+    c.strokeStyle = ink; c.lineWidth = 1;
+    rr(c, -w * 0.30, h / 2 - 2 + step, w * 0.24, Math.max(3.5, h * 0.16), 2); c.fill(); c.stroke();
+    rr(c, w * 0.08, h / 2 - 2 - step, w * 0.24, Math.max(3.5, h * 0.16), 2); c.fill(); c.stroke();
 
-    // 3D Shaded Body Block
-    c.fillStyle = color;
-    rr(c, x, y, w, h, 5); c.fill();
-    // Top glossy highlight strip
-    c.fillStyle = "rgba(255,255,255,0.22)";
-    rr(c, x + 2, y + 2, w - 4, h * 0.28, 3); c.fill();
+    // Left arm ONLY appears during swig animation (disappears once done!)
+    const armW = Math.max(2.2, w * 0.11);
+    if (swigActive && swigT < 0.62 && !castArm) {
+      c.lineCap = "round";
+      c.strokeStyle = ink; c.lineWidth = armW + 2;
+      c.beginPath(); c.moveTo(x + 2, h * 0.08); c.lineTo(x - w * 0.15, h * 0.34); c.stroke();
+      c.strokeStyle = bodyCol; c.lineWidth = armW;
+      c.beginPath(); c.moveTo(x + 2, h * 0.08); c.lineTo(x - w * 0.15, h * 0.34); c.stroke();
+      c.fillStyle = bodyCol; c.strokeStyle = ink; c.lineWidth = 1;
+      c.beginPath(); c.arc(x - w * 0.15, h * 0.34, armW * 0.65, 0, Math.PI * 2); c.fill(); c.stroke();
+    }
+
+    // 3D Shaded Cube Body (side bevel + glossy top highlight + bold dark ink outline)
+    const br = isCute ? Math.max(5, w * 0.20) : 5;
+    c.fillStyle = bodyCol;
+    rr(c, x, y, w, h, br); c.fill();
+    // Left 3D cube bevel facet
+    const bevW = Math.max(4, w * 0.17);
+    c.fillStyle = "rgba(0,0,0,0.22)";
+    rr(c, x + 1, y + 2, bevW, h - 4, Math.max(2, br - 1)); c.fill();
+    // Top sky-lit glossy highlight
+    c.fillStyle = "rgba(255,255,255,0.28)";
+    rr(c, x + bevW - 1, y + 2, w - bevW - 1, h * 0.24, 3); c.fill();
     // Bottom shade strip
-    c.fillStyle = "rgba(0,0,0,0.18)";
-    rr(c, x + 2, y + h * 0.78, w - 4, h * 0.20, 3); c.fill();
-    // Crisp rim outline
-    c.strokeStyle = "rgba(255,255,255,0.52)"; c.lineWidth = 2;
-    rr(c, x, y, w, h, 5); c.stroke();
+    c.fillStyle = "rgba(0,0,0,0.16)";
+    rr(c, x + bevW - 1, y + h * 0.80, w - bevW - 1, h * 0.17, 2); c.fill();
+    // Inner cube ridge highlight
+    c.strokeStyle = "rgba(255,255,255,0.34)"; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(x + bevW, y + 3); c.lineTo(x + bevW, y + h - 4); c.stroke();
+    // Bold dark ink outline
+    c.strokeStyle = ink; c.lineWidth = 2;
+    rr(c, x, y, w, h, br); c.stroke();
 
     // Animated casting / throwing arm for gang members
     if (castArm) {
       const wave = Math.sin(frame * 0.45) * 4;
-      c.strokeStyle = color; c.lineWidth = Math.max(3, w * 0.14); c.lineCap = "round";
+      c.lineCap = "round";
+      c.strokeStyle = ink; c.lineWidth = Math.max(4, w * 0.16);
+      c.beginPath(); c.moveTo(x + w * 0.85, 0); c.lineTo(x + w + 8, -5 + wave); c.stroke();
+      c.strokeStyle = bodyCol; c.lineWidth = Math.max(2.5, w * 0.11);
       c.beginPath(); c.moveTo(x + w * 0.85, 0); c.lineTo(x + w + 8, -5 + wave); c.stroke();
       c.fillStyle = C.GOLD;
       c.beginPath(); c.arc(x + w + 9, -5 + wave, 3.2, 0, Math.PI * 2); c.fill();
     }
 
-    // Expressive Blinking Eyes with directional pupils
-    const isBlink = (!angry && !shouting && (frame % 170) > 164);
-    const eyeY = y + h * 0.38;
-    const offX = w * 0.12 * eyesDir;
-    const e1x = -w * 0.17 + offX, e2x = w * 0.17 + offX;
-    const er = Math.max(2.2, w * 0.10);
+    // Eyes
+    const isBlink = (!angry && !shouting && !swigActive && (frame % 160) > 154);
+    const eyeY = y + h * (isCute ? 0.44 : 0.38);
+    const offX = w * 0.10 * eyesDir;
+    const e1x = -w * 0.16 + offX, e2x = w * 0.18 + offX;
+    const er = Math.max(2.6, w * (isCute ? 0.145 : 0.11));
 
-    if (isBlink) {
-      c.strokeStyle = "#12141a"; c.lineWidth = 2;
+    if (swigActive && swigT >= 0.50 && swigT < 0.64) {
+      // Cute tight "> <" spicy-heat squint right before the fire burp!
+      c.strokeStyle = ink; c.lineWidth = 2; c.lineCap = "round"; c.lineJoin = "round";
       c.beginPath();
-      c.moveTo(e1x - er, eyeY); c.lineTo(e1x + er, eyeY);
-      c.moveTo(e2x - er, eyeY); c.lineTo(e2x + er, eyeY);
+      c.moveTo(e1x - er, eyeY - 2.2); c.lineTo(e1x + 1.2, eyeY); c.lineTo(e1x - er, eyeY + 2.2);
+      c.moveTo(e2x + er, eyeY - 2.2); c.lineTo(e2x - 1.2, eyeY); c.lineTo(e2x + er, eyeY + 2.2);
+      c.stroke();
+    } else if (isBlink) {
+      c.strokeStyle = ink; c.lineWidth = 2; c.lineCap = "round";
+      c.beginPath();
+      c.arc(e1x, eyeY + 1, er * 0.85, Math.PI * 1.15, Math.PI * 1.85);
+      c.stroke();
+      c.beginPath();
+      c.arc(e2x, eyeY + 1, er * 0.85, Math.PI * 1.15, Math.PI * 1.85);
       c.stroke();
     } else {
-      c.fillStyle = "#fff";
-      c.beginPath(); c.arc(e1x, eyeY, er + 1, 0, Math.PI * 2); c.fill();
-      c.beginPath(); c.arc(e2x, eyeY, er + 1, 0, Math.PI * 2); c.fill();
-      c.fillStyle = "#12141a";
-      c.beginPath(); c.arc(e1x + eyesDir * 1.3, eyeY + lookY * 1.4, Math.max(1.2, er * 0.65), 0, Math.PI * 2); c.fill();
-      c.beginPath(); c.arc(e2x + eyesDir * 1.3, eyeY + lookY * 1.4, Math.max(1.2, er * 0.65), 0, Math.PI * 2); c.fill();
-      // Tiny eye shine
-      c.fillStyle = "#fff";
-      c.beginPath(); c.arc(e1x + eyesDir * 0.6 - 0.8, eyeY - 1, 0.9, 0, Math.PI * 2); c.fill();
-      c.beginPath(); c.arc(e2x + eyesDir * 0.6 - 0.8, eyeY - 1, 0.9, 0, Math.PI * 2); c.fill();
+      for (const ex of [e1x, e2x]) {
+        c.fillStyle = "#fcfeff";
+        c.beginPath(); c.arc(ex, eyeY, er, 0, Math.PI * 2); c.fill();
+        const pxP = ex + eyesDir * 1.0;
+        const pyP = eyeY + lookY * (isCute ? 0.9 : 1.3);
+        const prP = Math.max(1.6, er * (isCute ? 0.64 : 0.56));
+        c.fillStyle = ink;
+        c.beginPath(); c.arc(pxP, pyP, prP, 0, Math.PI * 2); c.fill();
+        // Cute double eye-sparkles!
+        c.fillStyle = "#ffffff";
+        c.beginPath(); c.arc(pxP - er * 0.25, pyP - er * 0.25, Math.max(0.9, er * 0.26), 0, Math.PI * 2); c.fill();
+        if (isCute) {
+          c.beginPath(); c.arc(pxP + er * 0.22, pyP + er * 0.24, Math.max(0.6, er * 0.13), 0, Math.PI * 2); c.fill();
+        }
+        c.strokeStyle = ink; c.lineWidth = 1;
+        c.beginPath(); c.arc(ex, eyeY, er, 0, Math.PI * 2); c.stroke();
+      }
     }
 
-    // Eyebrows & Mouth
+    // Eyebrows
     if (angry) {
-      c.strokeStyle = "#160e0e"; c.lineWidth = Math.max(2, w * 0.07);
+      c.strokeStyle = "#160e0e"; c.lineWidth = Math.max(2, w * 0.075); c.lineCap = "round";
       c.beginPath();
-      c.moveTo(e1x - er * 1.2, eyeY - er * 1.4); c.lineTo(e1x + er * 1.1, eyeY - er * 0.7);
-      c.moveTo(e2x + er * 1.2, eyeY - er * 1.4); c.lineTo(e2x - er * 1.1, eyeY - er * 0.7);
+      c.moveTo(e1x - er * 1.2, eyeY - er * 1.35); c.lineTo(e1x + er * 1.0, eyeY - er * 0.65);
+      c.moveTo(e2x + er * 1.2, eyeY - er * 1.35); c.lineTo(e2x - er * 1.0, eyeY - er * 0.65);
+      c.stroke();
+    } else if (isCute && !(swigActive && swigT >= 0.50 && swigT < 0.64)) {
+      c.strokeStyle = ink; c.lineWidth = 1.4; c.lineCap = "round";
+      c.beginPath();
+      c.moveTo(e1x - er * 0.75, eyeY - er - 2.2); c.lineTo(e1x + er * 0.75, eyeY - er - 2.5);
+      c.moveTo(e2x - er * 0.75, eyeY - er - 2.5); c.lineTo(e2x + er * 0.75, eyeY - er - 3.0);
       c.stroke();
     }
 
+    // Cute rosy cheek blushes (glow hotter red during spicy flush!)
+    if (isCute) {
+      const cyB = eyeY + er + 2.2;
+      c.fillStyle = flushAmt > 0.25 ? "rgba(255,74,74,0.85)" : "rgba(255,148,178,0.75)";
+      const rxB = w * (flushAmt > 0.25 ? 0.11 : 0.085), ryB = h * 0.05;
+      c.beginPath(); c.ellipse(e1x - 1.5, cyB, rxB, ryB, 0, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.ellipse(e2x + 1.5, cyB, rxB, ryB, 0, 0, Math.PI * 2); c.fill();
+    }
+
+    // Mouth + FIRE BURP!
+    const mx = offX * 0.55 + (isCute ? 1 : 0), my = y + h * 0.72;
     if (shouting) {
       const mOpen = 3.5 + Math.abs(Math.sin(frame * 0.35)) * 2.5;
       c.fillStyle = "#240a0a";
-      c.beginPath(); c.ellipse(offX * 0.5, y + h * 0.72, w * 0.16, mOpen, 0, 0, Math.PI * 2); c.fill();
-      c.fillStyle = C.GOLD; // Bandit gold tooth glint!
-      c.fillRect(offX * 0.5 + 1, y + h * 0.72 - mOpen * 0.6, 2.2, 2.2);
+      c.beginPath(); c.ellipse(mx, my, w * 0.16, mOpen, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = C.GOLD;
+      c.fillRect(mx + 1, my - mOpen * 0.6, 2.2, 2.2);
+    } else if (swigActive && swigT >= 0.16 && swigT < 0.48) {
+      // Pursed drinking mouth
+      c.fillStyle = "#162030";
+      c.beginPath(); c.arc(mx + 2, my - 1, Math.max(2, w * 0.075), 0, Math.PI * 2); c.fill();
+    } else if (swigActive && swigT >= 0.48 && swigT < 0.62) {
+      // Holding in spicy heat
+      c.strokeStyle = ink; c.lineWidth = 2; c.lineCap = "round";
+      c.beginPath(); c.moveTo(mx - 3, my); c.lineTo(mx + 3, my); c.stroke();
+    } else if (swigActive && swigT >= 0.62 && swigT <= 0.88) {
+      // Wide open mouth burping a layered flickering cone of FIRE!
+      const bu = (swigT - 0.62) / 0.26;
+      const intensity = Math.sin(bu * Math.PI);
+      const moR = Math.max(2.6, w * 0.12 * (0.65 + 0.35 * intensity));
+      const mpx = mx + 3, mpy = my - 1;
+      c.fillStyle = "#300c0a";
+      c.beginPath(); c.arc(mpx, mpy, moR, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#ffd250";
+      c.beginPath(); c.arc(mpx, mpy, Math.max(1, moR - 1.5), 0, Math.PI * 2); c.fill();
+
+      const flick = Math.sin(frame * 1.15) * 3.0;
+      const flLen = (18 + 34 * intensity) * (sz / 28);
+      const flSpr = (6 + 13 * intensity) * (sz / 28);
+      const fx0 = mpx + 2, fy0 = mpy;
+      // Warm glow halo
+      const gr = c.createRadialGradient(fx0 + flLen * 0.45, fy0, 2, fx0 + flLen * 0.45, fy0, flLen * 0.65);
+      gr.addColorStop(0, `rgba(255,140,28,${(0.55 * intensity).toFixed(2)})`);
+      gr.addColorStop(1, "rgba(255,80,10,0)");
+      c.fillStyle = gr;
+      c.beginPath(); c.arc(fx0 + flLen * 0.45, fy0, flLen * 0.65, 0, Math.PI * 2); c.fill();
+      // Outer red-orange flame
+      c.fillStyle = "#f23616";
+      c.beginPath();
+      c.moveTo(fx0, fy0 - 2);
+      c.lineTo(fx0 + flLen * 0.55, fy0 - flSpr + flick * 0.5);
+      c.lineTo(fx0 + flLen, fy0 + flick);
+      c.lineTo(fx0 + flLen * 0.55, fy0 + flSpr + flick * 0.5);
+      c.lineTo(fx0, fy0 + 2);
+      c.closePath(); c.fill();
+      // Middle bright orange flame
+      c.fillStyle = "#ff981c";
+      c.beginPath();
+      c.moveTo(fx0, fy0 - 1);
+      c.lineTo(fx0 + flLen * 0.45, fy0 - flSpr * 0.62 + flick * 0.4);
+      c.lineTo(fx0 + flLen * 0.78, fy0 + flick * 0.7);
+      c.lineTo(fx0 + flLen * 0.45, fy0 + flSpr * 0.62 + flick * 0.4);
+      c.lineTo(fx0, fy0 + 1);
+      c.closePath(); c.fill();
+      // Hot golden-yellow inner core
+      c.fillStyle = "#fff480";
+      c.beginPath();
+      c.moveTo(fx0, fy0);
+      c.lineTo(fx0 + flLen * 0.30, fy0 - flSpr * 0.32);
+      c.lineTo(fx0 + flLen * 0.50, fy0 + flick * 0.3);
+      c.lineTo(fx0 + flLen * 0.30, fy0 + flSpr * 0.32);
+      c.closePath(); c.fill();
     } else if (happy) {
-      c.strokeStyle = "#141419"; c.lineWidth = 2;
-      c.beginPath(); c.arc(offX * 0.4, y + h * 0.60, w * 0.18, 0.12 * Math.PI, 0.88 * Math.PI); c.stroke();
+      c.strokeStyle = ink; c.lineWidth = 2; c.lineCap = "round";
+      c.beginPath(); c.arc(mx, y + h * 0.60, w * 0.18, 0.12 * Math.PI, 0.88 * Math.PI); c.stroke();
+    } else if (isCute) {
+      // Cute happy smile
+      c.strokeStyle = ink; c.lineWidth = 1.8; c.lineCap = "round";
+      c.beginPath(); c.arc(mx, my - 2.5, w * 0.14, 0.15 * Math.PI, 0.85 * Math.PI); c.stroke();
     } else if (angry) {
       c.strokeStyle = "#1a0e0e"; c.lineWidth = 1.8;
-      c.beginPath(); c.moveTo(offX * 0.4 - w * 0.14, y + h * 0.73); c.lineTo(offX * 0.4 + w * 0.14, y + h * 0.70); c.stroke();
+      c.beginPath(); c.moveTo(mx - w * 0.14, y + h * 0.73); c.lineTo(mx + w * 0.14, y + h * 0.70); c.stroke();
     }
 
     // Thick Curled Handlebar Mustache
     if (mustache) {
-      const my = y + h * 0.62, mx = offX * 0.5, mw = Math.max(7, w * 0.30);
+      const mmy = y + h * 0.62, mmx = offX * 0.5, mw = Math.max(7, w * 0.30);
       c.fillStyle = "#1a1210";
-      c.beginPath(); c.ellipse(mx - mw * 0.5, my, mw * 0.55, 3.2, -0.18, 0, Math.PI * 2); c.fill();
-      c.beginPath(); c.ellipse(mx + mw * 0.5, my, mw * 0.55, 3.2, 0.18, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.ellipse(mmx - mw * 0.5, mmy, mw * 0.55, 3.2, -0.18, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.ellipse(mmx + mw * 0.5, mmy, mw * 0.55, 3.2, 0.18, 0, Math.PI * 2); c.fill();
     }
 
     // Sweat drop on Blue during gang ambush
@@ -1645,6 +1864,53 @@
     }
 
     if (hat !== "None") drawDetailedHat(c, x, y, w, hat, frame);
+
+    // Pre-level Swig: SMALLER Red Hot Sauce bottle + gripping right arm (disappear before/after burp!)
+    if (swigActive && swigT < 0.62) {
+      let angDeg = 0, bx = w * 0.5 + 8, by = 0, alpha = 1;
+      const scUnit = sz / 28;
+      if (swigT < 0.16) {
+        const u = swigT / 0.16;
+        const ease = 1 - Math.pow(1 - u, 2);
+        angDeg = 15 - ease * 72;
+        bx = w * 0.5 + (9 - ease * 3) * scUnit;
+        by = (8 - ease * 9) * scUnit;
+      } else if (swigT <= 0.48) {
+        const u = (swigT - 0.16) / 0.32;
+        const gulp = Math.sin(u * Math.PI * 4) * 6.5;
+        angDeg = -57 - gulp;
+        bx = w * 0.5 + 6 * scUnit;
+        by = -(1 + Math.sin(u * Math.PI * 4) * 1.4) * scUnit;
+        // Subtle fiery bottle glow
+        const gr = c.createRadialGradient(bx, by, 1, bx, by, 13 * scUnit);
+        gr.addColorStop(0, "rgba(255,120,28,0.52)");
+        gr.addColorStop(1, "rgba(255,90,10,0)");
+        c.fillStyle = gr;
+        c.beginPath(); c.arc(bx, by, 13 * scUnit, 0, Math.PI * 2); c.fill();
+      } else {
+        const u = (swigT - 0.48) / 0.14;
+        angDeg = -57 + u * 85;
+        bx = w * 0.5 + (6 + u * 10) * scUnit;
+        by = -(1 - u * 12) * scUnit;
+        alpha = Math.max(0, 1 - u);
+      }
+
+      _drawMiniRedBottle(c, bx, by, angDeg * Math.PI / 180, 0.72 * scUnit, alpha);
+
+      if (swigT <= 0.56) {
+        const shX = w * 0.5 - 2, shY = h * 0.14;
+        const elX = w * 0.5 + 5 * scUnit, elY = h * 0.44;
+        const hnX = bx + 1 * scUnit, hnY = by + 2 * scUnit;
+        c.lineCap = "round"; c.lineJoin = "round";
+        c.strokeStyle = ink; c.lineWidth = armW + 2;
+        c.beginPath(); c.moveTo(shX, shY); c.lineTo(elX, elY); c.lineTo(hnX, hnY); c.stroke();
+        c.strokeStyle = bodyCol; c.lineWidth = armW;
+        c.beginPath(); c.moveTo(shX, shY); c.lineTo(elX, elY); c.lineTo(hnX, hnY); c.stroke();
+        c.fillStyle = bodyCol; c.strokeStyle = ink; c.lineWidth = 1;
+        c.beginPath(); c.arc(hnX, hnY, Math.max(2, 2.6 * scUnit), 0, Math.PI * 2); c.fill(); c.stroke();
+      }
+    }
+
     c.restore();
   }
 
@@ -1900,23 +2166,27 @@
   }
 
   function closeInitialsModal(saveIt) {
+    if (!enteringInitials && initialsOverlay.style.display === "none") return;
     if (saveIt) {
       const clean = (initialsInput.value || "AAA").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3) || "AAA";
       saveLevelHighscore(currentLevelIdx + 1, clean, levelScore);
       playSfx("blip");
     }
-    closeInitialsModal(false);
+    enteringInitials = false;
     initialsOverlay.style.display = "none";
+    isDrawing = false; isErasing = false; activePointerId = null;
+    activePointers.clear();
     try { initialsInput.blur(); } catch (_) {}
   }
 
+  initialsOverlay.addEventListener("pointerdown", e => e.stopPropagation());
   initialsInput.addEventListener("input", () => {
     initialsInput.value = initialsInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3);
   });
   initialsInput.addEventListener("keydown", e => {
     if (e.key === "Enter") { e.preventDefault(); closeInitialsModal(true); }
   });
-  initialsSaveBtn.addEventListener("click", () => closeInitialsModal(true));
+  initialsSaveBtn.addEventListener("click", e => { e.stopPropagation(); closeInitialsModal(true); });
 
   let drawnPath = [], drawnCumlen = [];
   let initialDrawnPath = [], initialDrawnCumlen = [];
@@ -1925,6 +2195,8 @@
   let activePointers = new Map();
   let lastCursorPos = { x: 0, y: 0 };
   let bluePulseTimer = 0, tipPulseTimer = 0;
+  const BLUE_SWIG_DURATION = 2.45;
+  let blueSwigTimer = 0, swigSfxPlayed = false, swigBurpDone = false;
   let motionLive = true;
 
   let cachedGeom = null;
@@ -2083,6 +2355,7 @@
     levelPhase = "PLANNING";
     loseReason = "";
     enteringInitials = false;
+    initialsOverlay.style.display = "none";
     settingsOpen = false;
     isDrawing = false; isErasing = false; eraserMode = false;
     activePointerId = null;
@@ -2116,9 +2389,11 @@
         drawnPath = initialDrawnPath.map(p => [p[0], p[1]]);
         drawnCumlen = initialDrawnCumlen.slice();
       }
+      blueSwigTimer = 0; swigSfxPlayed = true; swigBurpDone = true;
     } else {
       drawnPath = []; drawnCumlen = [];
       initialDrawnPath = []; initialDrawnCumlen = [];
+      blueSwigTimer = BLUE_SWIG_DURATION; swigSfxPlayed = false; swigBurpDone = false;
     }
   }
 
@@ -2275,6 +2550,7 @@
     gangSchedule.sort((a, b) => a - b);
 
     levelPhase = "RUNNING";
+    blueSwigTimer = 0;
     totalAttempts++;
     playSfx("start");
   }
@@ -2514,6 +2790,11 @@
 
       if (levelPhase === "PLANNING" || levelPhase === "REDRAW_PAUSE") {
         const bsz = cachedGeom.bsz;
+        const anchor0 = levelPhase === "REDRAW_PAUSE" ? [boxPos[0], boxPos[1]] : [cachedGeom.startPt[0], cachedGeom.startPt[1]];
+        const grabR0 = Math.max(46, bsz * 2.15);
+        if (blueSwigTimer > 0 && Math.hypot(pt.x - anchor0[0], pt.y - anchor0[1]) <= grabR0) {
+          blueSwigTimer = 0; swigSfxPlayed = true; swigBurpDone = true;
+        }
         if (eraserMode) {
           isErasing = true; activePointerId = e.pointerId;
           erasePathFromEnd(drawnPath, drawnCumlen, pt.x, pt.y, Math.max(32, bsz * 1.45), levelPhase === "REDRAW_PAUSE" ? 1 : 0);
@@ -2614,6 +2895,34 @@
     if (tipPulseTimer > 0) tipPulseTimer -= dt;
     if (shakeTimer > 0) shakeTimer--;
     if (appState === "INTRO" || appState === "OUTRO") cutsceneTimer += dt;
+    if (appState === "PLAYING_LEVEL" && levelPhase === "PLANNING" && !enteringInitials && !settingsOpen && !tutPopup && blueSwigTimer > 0) {
+      blueSwigTimer = Math.max(0, blueSwigTimer - dt);
+      const swigP = 1 - (blueSwigTimer / BLUE_SWIG_DURATION);
+      if (swigP >= 0.16 && !swigSfxPlayed) { swigSfxPlayed = true; playSfx("swig"); }
+      if (swigP >= 0.16 && swigP <= 0.48 && frame % 4 === 0 && cachedGeom) {
+        const bszSw = cachedGeom.bsz;
+        particles.push({
+          x: boxPos[0] + bszSw * 0.58 + (Math.random() * 7 - 3),
+          y: boxPos[1] - bszSw * 0.10 + (Math.random() * 7 - 4),
+          vx: Math.random() * 28 - 10, vy: -(18 + Math.random() * 26),
+          r: 1.6 + Math.random() * 1.4, life: 0.35 + Math.random() * 0.25,
+          color: ["#ffaf2a", "#ff5c20", "#ffe464"][Math.floor(Math.random() * 3)]
+        });
+      }
+      if (swigP >= 0.62 && !swigBurpDone) { swigBurpDone = true; playSfx("fire_burp"); }
+      if (swigP >= 0.62 && swigP <= 0.86 && frame % 2 === 0 && cachedGeom) {
+        const bszSw = cachedGeom.bsz;
+        for (let k = 0; k < 2; k++) {
+          particles.push({
+            x: boxPos[0] + bszSw * 0.55 + Math.random() * 12,
+            y: boxPos[1] + bszSw * 0.18 + (Math.random() * 10 - 5),
+            vx: 75 + Math.random() * 80, vy: Math.random() * 60 - 38,
+            r: 2.2 + Math.random() * 2.2, life: 0.32 + Math.random() * 0.26,
+            color: ["#fff06e", "#ff981c", "#f23616"][Math.floor(Math.random() * 3)]
+          });
+        }
+      }
+    }
 
     if (particles.length) {
       let w = 0;
@@ -3131,9 +3440,11 @@
       const lookX = Math.abs(boxVel[0]) > 0.2 ? Math.sign(boxVel[0]) : 0;
       const lookY = Math.abs(boxVel[1]) > 0.2 ? Math.sign(boxVel[1]) : -1;
       const sq = levelPhase === "RUNNING" ? 1 + Math.sin(frame * 0.45) * 0.06 : 1;
+      const curSwigT = (levelPhase === "PLANNING" && blueSwigTimer > 0) ? (1 - blueSwigTimer / BLUE_SWIG_DURATION) : 0;
       drawDetailedCharacter(ctx, boxPos[0], boxPos[1], bsz, C.BLUE, {
         hat: "None", eyesDir: lookX || 1, lookY, happy: levelPhase === "WON",
         moving: levelPhase === "RUNNING", sweat: !!gangMember, frame, scaleX: sq, scaleY: 2 - sq,
+        cuteBlue: true, swigT: curSwigT,
       });
 
       // Eraser Cursor Ring
