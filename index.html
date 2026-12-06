@@ -30,10 +30,93 @@
     height: 100vh;
     touch-action: none;
   }
+  #initialsOverlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(10, 14, 22, 0.86);
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  #initialsCard {
+    width: 100%;
+    max-width: 340px;
+    background: #141822;
+    border: 3px solid #ffd746;
+    border-radius: 16px;
+    padding: 22px 18px;
+    text-align: center;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  }
+  #initialsCard h2 {
+    margin: 0 0 6px 0;
+    color: #ffd746;
+    font-size: 24px;
+    letter-spacing: 0.5px;
+  }
+  #initialsScoreLbl {
+    margin: 0 0 14px 0;
+    color: #2de17d;
+    font-size: 17px;
+    font-weight: bold;
+  }
+  #initialsSubLbl {
+    margin: 0 0 10px 0;
+    color: #becbe0;
+    font-size: 13px;
+  }
+  #initialsInput {
+    width: 176px;
+    height: 58px;
+    font-size: 32px;
+    font-weight: bold;
+    letter-spacing: 10px;
+    text-align: center;
+    text-transform: uppercase;
+    color: #ffffff;
+    background: #1e2433;
+    border: 2.5px solid #4bc3ff;
+    border-radius: 10px;
+    outline: none;
+    padding-left: 10px;
+    user-select: text;
+    -webkit-user-select: text;
+    touch-action: manipulation;
+  }
+  #initialsInput:focus {
+    border-color: #ffd746;
+    box-shadow: 0 0 12px rgba(255, 215, 70, 0.45);
+  }
+  #initialsSaveBtn {
+    display: block;
+    width: 186px;
+    height: 44px;
+    margin: 18px auto 0 auto;
+    border-radius: 10px;
+    border: 2px solid #ffffff;
+    background: #2de17d;
+    color: #0f1612;
+    font-size: 16px;
+    font-weight: bold;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
 </style>
 </head>
 <body>
 <canvas id="gameCanvas"></canvas>
+<audio id="bgmFallback" preload="auto" playsinline></audio>
+<div id="initialsOverlay">
+  <div id="initialsCard">
+    <h2>NEW TOP 3 SCORE!</h2>
+    <div id="initialsScoreLbl">Level 1: 0 pts</div>
+    <div id="initialsSubLbl">Tap below to type your 3 initials:</div>
+    <input id="initialsInput" type="text" maxlength="3" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="done" placeholder="AAA" />
+    <button id="initialsSaveBtn" type="button">SAVE SCORE</button>
+  </div>
+</div>
 
 <script>
 (() => {
@@ -187,30 +270,86 @@
   const MUSIC_MODES = ["RANDOM", "Red Vs Blue", "Defense", "Let It Go"];
   let musicModeIdx = 0;
   let currentTrackName = "";
-  let bgmAudio = null;
+  const bgmFallbackEl = document.getElementById("bgmFallback");
+  let bgmGain = null;
+  let bgmSource = null;
+  let bgmBufferCache = {};
+  let bgmLoadToken = 0;
+  let bgmPlaying = false;
 
-  function unlockAudio() {
+  function ensureAudioContext() {
     if (!audioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) audioCtx = new AC();
     }
-    if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
-    if (!audioUnlocked) {
-      audioUnlocked = true;
-      loadAndPlayMusic(false);
-    } else if (bgmAudio && bgmAudio.paused && musicVolume > 0) {
-      bgmAudio.play().catch(() => {});
+    if (audioCtx && !bgmGain) {
+      bgmGain = audioCtx.createGain();
+      bgmGain.gain.value = musicVolume;
+      bgmGain.connect(audioCtx.destination);
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
     }
   }
 
+  function stopCurrentBgm() {
+    bgmLoadToken++;
+    bgmPlaying = false;
+    if (bgmSource) {
+      try { bgmSource.onended = null; bgmSource.stop(); bgmSource.disconnect(); } catch (_) {}
+      bgmSource = null;
+    }
+    if (bgmFallbackEl) {
+      bgmFallbackEl.onended = null;
+      bgmFallbackEl.pause();
+    }
+  }
+
+  function unlockAudio() {
+    ensureAudioContext();
+    if (!audioUnlocked) {
+      audioUnlocked = true;
+      loadAndPlayMusic(false);
+    } else if (!bgmPlaying && musicVolume > 0) {
+      loadAndPlayMusic(false);
+    } else if (bgmFallbackEl && !bgmSource && bgmFallbackEl.src && bgmFallbackEl.paused && musicVolume > 0) {
+      bgmFallbackEl.play().catch(() => {});
+    }
+  }
+
+  // Also unlock on touchend/click for strictest Android WebView autoplay compliance
+  window.addEventListener("touchend", unlockAudio, { passive: true });
+  window.addEventListener("click", unlockAudio, { passive: true });
+
   function setMusicVolume(v) {
     musicVolume = Math.max(0, Math.min(1, v));
-    if (bgmAudio) bgmAudio.volume = musicVolume;
+    if (bgmGain && audioCtx) {
+      bgmGain.gain.setTargetAtTime(musicVolume, audioCtx.currentTime, 0.02);
+    }
+    if (bgmFallbackEl) bgmFallbackEl.volume = musicVolume;
+  }
+
+  async function fetchAndDecodeTrack(stem) {
+    if (bgmBufferCache[stem]) return bgmBufferCache[stem];
+    for (const ext of [".mp3", ".ogg"]) {
+      try {
+        const resp = await fetch(`./${stem}${ext}`);
+        if (!resp.ok) continue;
+        const arr = await resp.arrayBuffer();
+        const buf = await audioCtx.decodeAudioData(arr.slice(0));
+        bgmBufferCache[stem] = buf;
+        return buf;
+      } catch (_) {}
+    }
+    return null;
   }
 
   function loadAndPlayMusic(avoidRepeat = false) {
     if (!audioUnlocked) return;
-    if (bgmAudio) { bgmAudio.onended = null; bgmAudio.pause(); }
+    ensureAudioContext();
+    stopCurrentBgm();
+    const myToken = bgmLoadToken;
+
     const mode = MUSIC_MODES[musicModeIdx];
     let chosen, loopForever = true;
     if (mode === "RANDOM") {
@@ -223,24 +362,41 @@
       loopForever = true;
     }
     currentTrackName = chosen.name;
-    const playExt = (extIdx) => {
-      const exts = [".ogg", ".mp3"];
-      if (extIdx >= exts.length) return;
-      const aud = new Audio(chosen.stem + exts[extIdx]);
-      aud.volume = musicVolume;
-      aud.loop = loopForever;
-      aud.onerror = () => {
-        if (bgmAudio === aud) playExt(extIdx + 1);
-      };
-      if (!loopForever) {
-        aud.onended = () => {
-          if (MUSIC_MODES[musicModeIdx] === "RANDOM") loadAndPlayMusic(true);
-        };
-      }
-      bgmAudio = aud;
-      aud.play().catch(() => {});
-    };
-    playExt(0);
+
+    if (audioCtx && bgmGain) {
+      fetchAndDecodeTrack(chosen.stem).then(buf => {
+        if (myToken !== bgmLoadToken) return;
+        if (buf) {
+          if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+          const src = audioCtx.createBufferSource();
+          src.buffer = buf;
+          src.loop = loopForever;
+          src.connect(bgmGain);
+          bgmGain.gain.value = musicVolume;
+          src.onended = () => {
+            if (myToken === bgmLoadToken && !loopForever && MUSIC_MODES[musicModeIdx] === "RANDOM") {
+              bgmPlaying = false;
+              loadAndPlayMusic(true);
+            }
+          };
+          bgmSource = src;
+          bgmPlaying = true;
+          try { src.start(0); } catch (_) { bgmPlaying = false; }
+        } else if (bgmFallbackEl) {
+          // Fallback to DOM <audio> element (.mp3 first)
+          bgmFallbackEl.src = `./${chosen.stem}.mp3`;
+          bgmFallbackEl.volume = musicVolume;
+          bgmFallbackEl.loop = loopForever;
+          bgmFallbackEl.onended = () => {
+            if (myToken === bgmLoadToken && !loopForever && MUSIC_MODES[musicModeIdx] === "RANDOM") {
+              bgmPlaying = false;
+              loadAndPlayMusic(true);
+            }
+          };
+          bgmFallbackEl.play().then(() => { bgmPlaying = true; }).catch(() => { bgmPlaying = false; });
+        }
+      });
+    }
   }
 
   function cycleMusicMode() {
@@ -485,10 +641,10 @@
 
   const TUTORIAL_LEVEL = {
     name: "0. Border Training (Tutorial)",
-    start_y: 0.50, slit_y: 0.50, slit_h: 0.22, box_speed: 0.26, gang_chance: 0.0,
-    obstacles: [[0.48, 0.00, 0.08, 0.20], [0.48, 0.80, 0.08, 0.20]],
+    start_y: 0.50, slit_y: 0.50, slit_h: 0.28, box_speed: 0.25, gang_chance: 0.0,
+    obstacles: [[0.56, 0.00, 0.07, 0.18], [0.56, 0.82, 0.07, 0.18]],
     platforms: [
-      { mode:"pingpong", shape:"rect", waypoints:[[0.56,0.22],[0.56,0.78]], w:0.055, h:0.16, speed:0.24, phase:0.25 },
+      { mode:"pingpong", shape:"rect", waypoints:[[0.60,0.22],[0.60,0.78]], w:0.05, h:0.15, speed:0.22, phase:0.15 },
     ],
     droppers: [],
   };
@@ -544,14 +700,18 @@
     }
     const pts = p.waypoints;
     if (pts.length < 2) return { nx: pts[0][0], ny: pts[0][1], ang: 0 };
-    const cycle = p.mode === "loop" ? pts.concat([pts[0]]) : pts.concat(pts.slice(0, -1).reverse());
-    let totalLen = 0;
-    const segLens = [];
-    for (let i = 0; i < cycle.length - 1; i++) {
-      const d = Math.hypot(cycle[i + 1][0] - cycle[i][0], cycle[i + 1][1] - cycle[i][1]);
-      segLens.push(d);
-      totalLen += d;
+    if (!p._cycle) {
+      p._cycle = p.mode === "loop" ? pts.concat([pts[0]]) : pts.concat(pts.slice(0, -1).reverse());
+      p._segLens = [];
+      let tl = 0;
+      for (let i = 0; i < p._cycle.length - 1; i++) {
+        const d = Math.hypot(p._cycle[i + 1][0] - p._cycle[i][0], p._cycle[i + 1][1] - p._cycle[i][1]);
+        p._segLens.push(d);
+        tl += d;
+      }
+      p._totalLen = tl;
     }
+    const cycle = p._cycle, segLens = p._segLens, totalLen = p._totalLen;
     if (totalLen <= 1e-6) return { nx: pts[0][0], ny: pts[0][1], ang: 0 };
     const dist = (((p.phase || 0) * totalLen) + tSec * p.speed) % totalLen;
     let acc = 0;
@@ -658,8 +818,14 @@
     c.closePath();
   }
 
+  let _lastFontKey = "";
   function drawTextShadow(c, text, x, y, sizePx, color, align = "center", shadow = "#000") {
-    c.font = `bold ${Math.max(10, Math.round(sizePx))}px Arial, Helvetica, sans-serif`;
+    const fk = `bold ${Math.max(10, Math.round(sizePx))}px Arial, Helvetica, sans-serif`;
+    if (c === ctx) {
+      if (_lastFontKey !== fk) { c.font = fk; _lastFontKey = fk; }
+    } else {
+      c.font = fk;
+    }
     c.textAlign = align;
     c.textBaseline = "middle";
     c.fillStyle = shadow;
@@ -668,8 +834,32 @@
     c.fillText(text, x, y);
   }
 
+  function drawBouncingPointer(c, tx, ty, dir, color, frame, label = "") {
+    // dir: "down" (points down at target), "up" (points up at target)
+    const bob = Math.sin(frame * 0.22) * 6 * fs;
+    const sign = dir === "down" ? -1 : 1;
+    const tipY = ty + sign * (12 * fs + bob);
+    const baseY = tipY + sign * 22 * fs;
+    c.save();
+    c.strokeStyle = "#000"; c.lineWidth = 5; c.lineCap = "round";
+    c.beginPath(); c.moveTo(tx, baseY); c.lineTo(tx, tipY); c.stroke();
+    c.strokeStyle = color; c.lineWidth = 3;
+    c.beginPath(); c.moveTo(tx, baseY); c.lineTo(tx, tipY); c.stroke();
+    drawArrowHead(c, "#000", tx, tipY - sign * 2, dir === "down" ? Math.PI / 2 : -Math.PI / 2, 11 * fs);
+    drawArrowHead(c, color, tx, tipY, dir === "down" ? Math.PI / 2 : -Math.PI / 2, 9 * fs);
+    if (label) {
+      const ly = baseY + sign * 15 * fs;
+      const lw = Math.max(88 * fs, label.length * 7.8 * fs), lh = 22 * fs;
+      const lx = Math.max(frameRect.x + 6, Math.min(frameRect.x + frameRect.w - lw - 6, tx - lw / 2));
+      c.fillStyle = "rgba(14,18,28,0.94)"; c.strokeStyle = color; c.lineWidth = 2;
+      rr(c, lx, ly - lh / 2, lw, lh, 6); c.fill(); c.stroke();
+      drawTextShadow(c, label, lx + lw / 2, ly, 11 * fs, color);
+    }
+    c.restore();
+  }
+
   function drawWrappedText(c, text, x, y, maxW, sizePx, color) {
-    c.font = `bold ${Math.max(12, Math.round(sizePx))}px Arial, Helvetica, sans-serif`;
+    const wf = `bold ${Math.max(12, Math.round(sizePx))}px Arial, Helvetica, sans-serif`; c.font = wf; if (c === ctx) _lastFontKey = wf;
     c.textAlign = "left";
     c.textBaseline = "top";
     c.fillStyle = color;
@@ -1696,9 +1886,37 @@
   let loseReason = "";
 
   let enteringInitials = false;
-  let initialsChars = ["A", "A", "A"];
-  let initialsCursor = 0;
-  let initialsHitboxes = [];
+  const initialsOverlay = document.getElementById("initialsOverlay");
+  const initialsScoreLbl = document.getElementById("initialsScoreLbl");
+  const initialsInput = document.getElementById("initialsInput");
+  const initialsSaveBtn = document.getElementById("initialsSaveBtn");
+
+  function openInitialsModal() {
+    enteringInitials = true;
+    initialsScoreLbl.textContent = `Level ${currentLevelIdx + 1}: ${levelScore} pts`;
+    initialsInput.value = "";
+    initialsOverlay.style.display = "flex";
+    setTimeout(() => { try { initialsInput.focus(); } catch (_) {} }, 60);
+  }
+
+  function closeInitialsModal(saveIt) {
+    if (saveIt) {
+      const clean = (initialsInput.value || "AAA").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3) || "AAA";
+      saveLevelHighscore(currentLevelIdx + 1, clean, levelScore);
+      playSfx("blip");
+    }
+    closeInitialsModal(false);
+    initialsOverlay.style.display = "none";
+    try { initialsInput.blur(); } catch (_) {}
+  }
+
+  initialsInput.addEventListener("input", () => {
+    initialsInput.value = initialsInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3);
+  });
+  initialsInput.addEventListener("keydown", e => {
+    if (e.key === "Enter") { e.preventDefault(); closeInitialsModal(true); }
+  });
+  initialsSaveBtn.addEventListener("click", () => closeInitialsModal(true));
 
   let drawnPath = [], drawnCumlen = [];
   let initialDrawnPath = [], initialDrawnCumlen = [];
@@ -1719,6 +1937,9 @@
   const EXPLORE_GX = 30, EXPLORE_GY = 40;
   let visitedCells = new Set();
   let tutUsedPause = false, tutUsedErase = false, tutUsedRed = false, tutUsedGreen = false;
+  let tutPopup = null; // { kind: "CHEESE"|"RED"|"GREEN", title, body, color }
+  let tutSeenCheese = false, tutSeenRed = false, tutSeenGreen = false;
+  let cachedDotPts = [], cachedDotLen = -1, cachedDotSpd = -1;
   let levelScore = 0, cheeseCollected = 0;
   let floatingTexts = [];
 
@@ -1786,9 +2007,10 @@
 
   function generateLevelPickups(lvlIdx, obsRects) {
     if (gameMode === "TUTORIAL") {
-      const [cX, cY] = normToWorld(0.24, 0.36);
-      const [rX, rY] = normToWorld(0.38, 0.62);
-      const [gX, gY] = normToWorld(0.72, 0.42);
+      // Lined up straight ahead of Blue along the center lane — impossible to miss!
+      const [cX, cY] = normToWorld(0.22, 0.50);
+      const [rX, rY] = normToWorld(0.40, 0.50);
+      const [gX, gY] = normToWorld(0.76, 0.50);
       return [
         { type: "CHEESE", x: cX, y: cY, collected: false },
         { type: "RED",    x: rX, y: rY, collected: false },
@@ -1877,6 +2099,8 @@
     greenSauceQty = 0; redSauceQty = 0; freezeTimer = 0;
     visitedCells.clear();
     tutUsedPause = false; tutUsedErase = false; tutUsedRed = false; tutUsedGreen = false;
+    tutPopup = null; tutSeenCheese = false; tutSeenRed = false; tutSeenGreen = false;
+    cachedDotLen = -1;
     levelScore = 0; cheeseCollected = 0;
     floatingTexts = [];
     boxDist = 0; boxVel = [0, -1]; boxTrail = [];
@@ -2112,17 +2336,25 @@
       }
     }
 
-    if (enteringInitials) {
-      for (const hb of initialsHitboxes) {
-        if (inRect(pt, hb.r)) {
-          if (hb.action === "save") { saveLevelHighscore(currentLevelIdx + 1, initialsChars.join(""), levelScore); enteringInitials = false; playSfx("blip"); }
-          else if (hb.action === "up") { const code = initialsChars[hb.idx].charCodeAt(0); initialsChars[hb.idx] = String.fromCharCode(code >= 90 ? 65 : code + 1); initialsCursor = hb.idx; playSfx("blip"); }
-          else if (hb.action === "down") { const code = initialsChars[hb.idx].charCodeAt(0); initialsChars[hb.idx] = String.fromCharCode(code <= 65 ? 90 : code - 1); initialsCursor = hb.idx; playSfx("blip"); }
-          break;
+    if (tutPopup) {
+      if (tutPopup.kind === "RED") {
+        if (inRect(pt, ui.redR) || inRect(pt, worldRect)) {
+          tutPopup = null;
+          useRedSauce();
         }
+      } else if (tutPopup.kind === "GREEN") {
+        if (inRect(pt, ui.greenR) || inRect(pt, worldRect)) {
+          tutPopup = null;
+          useGreenSauce();
+        }
+      } else {
+        tutPopup = null;
+        playSfx("blip");
       }
       return;
     }
+
+    if (enteringInitials) return;
 
     if (appState === "MODE_MENU") {
       if (inRect(pt, livesMinusRect)) { livesMax = Math.max(1, livesMax - 1); playSfx("blip"); return; }
@@ -2220,39 +2452,50 @@
     }
     if (inRect(pt, ui.clearR)) {
       if (levelPhase === "OUT_OF_LIVES") { livesLeft = livesMax; loadLevel(0); }
-      else if (gameMode === "TUTORIAL" && levelPhase !== "WON" && levelPhase !== "LOST") {
-        let tutMsg = "";
-        let tutCol = C.GOLD;
+      else if (gameMode === "TUTORIAL" && levelPhase !== "WON" && levelPhase !== "LOST" && !tutPopup) {
+        const finCx = (slitLeft + slitRight) / 2;
+        const tip = drawnPath.length >= 2 ? drawnPath[drawnPath.length - 1] : null;
+        const reachedFinish = tip && tip[1] <= worldRect.y + 42 * fs && tip[0] >= slitLeft - 24 && tip[0] <= slitRight + 24;
+        let tutMsg = "", tutCol = C.GOLD;
+
         if (levelPhase === "PLANNING") {
           if (drawnPath.length < 3) {
-            tutMsg = "1/5: Drag UP from Blue to start drawing!";
-          } else if (!tutUsedPause) {
-            tutMsg = "2/5: Lift & grab the glowing tip to continue!";
-          } else if (!tutUsedErase) {
-            tutMsg = "3/5: Try ERASER (or 2-Finger Drag) or hit START RUN!";
-          } else {
-            tutMsg = "3/5: Draw through Cheese & Sauces to FINISH -> START RUN!";
+            tutMsg = "HOLD DOWN ON BLUE & DRAG UP TO DRAW!";
+            drawBouncingPointer(ctx, boxPos[0], boxPos[1] - bsz * 0.65, "down", C.GOLD, frame, "HOLD BLUE!");
+          } else if (!reachedFinish) {
+            tutMsg = "DRAW YOUR PATH UP TO THE GREEN FINISH LINE!";
             tutCol = C.EMERALD;
-          }
-        } else if (levelPhase === "RUNNING") {
-          if (redSauceQty > 0 && !tutUsedRed) {
-            tutMsg = "4/5: Tap screen or RED SAUCE to FREEZE blocks (1s)!";
-            tutCol = C.RED_SAUCE;
-          } else if (greenSauceQty > 0 && !tutUsedGreen) {
-            tutMsg = "5/5: 2-Finger Tap or GREEN SAUCE to PAUSE & REDRAW!";
-            tutCol = C.GREEN_SAUCE;
+            // Subtle guiding trail up through Cheese & Sauces to FINISH
+            ctx.save();
+            ctx.strokeStyle = "rgba(45,225,125,0.38)"; ctx.lineWidth = 3; ctx.setLineDash([7, 7]);
+            ctx.beginPath(); ctx.moveTo(tip[0], tip[1]); ctx.lineTo(finCx, worldRect.y + 6); ctx.stroke();
+            ctx.restore();
+            drawBouncingPointer(ctx, finCx, worldRect.y + 22 * fs, "up", C.EMERALD, frame, "DRAW HERE!");
           } else {
-            tutMsg = "Grab the Red & Green Sauce bottles on your way up!";
+            tutMsg = "GREAT! NOW TAP START RUN BELOW!";
+            tutCol = C.EMERALD;
+            drawBouncingPointer(ctx, ui.startR.x + ui.startR.w / 2, ui.startR.y - 4 * fs, "down", C.EMERALD, frame, "TAP START!");
           }
         } else if (levelPhase === "REDRAW_PAUSE") {
-          tutMsg = "NICE! Draw around the guard to FINISH & tap RESUME!";
-          tutCol = C.GREEN_SAUCE;
+          if (drawnPath.length < 3) {
+            tutMsg = "PAUSED! HOLD BLUE & DRAW TO THE FINISH LINE!";
+            tutCol = C.GREEN_SAUCE;
+            drawBouncingPointer(ctx, boxPos[0], boxPos[1] - bsz * 0.65, "down", C.GREEN_SAUCE, frame, "HOLD BLUE!");
+          } else if (!reachedFinish) {
+            tutMsg = "DRAG UP TO THE GREEN FINISH LINE!";
+            tutCol = C.EMERALD;
+            drawBouncingPointer(ctx, finCx, worldRect.y + 22 * fs, "up", C.EMERALD, frame, "FINISH!");
+          } else {
+            tutMsg = "TAP RESUME BELOW TO FINISH!";
+            tutCol = C.GREEN_SAUCE;
+            drawBouncingPointer(ctx, ui.startR.x + ui.startR.w / 2, ui.startR.y - 4 * fs, "down", C.GREEN_SAUCE, frame, "TAP RESUME!");
+          }
         }
         if (tutMsg) {
-          const bw = worldRect.w - 16, bh = 32 * fs, bx = worldRect.x + 8, by = worldRect.y + 30 * fs;
-          ctx.fillStyle = "rgba(16,20,30,0.92)"; ctx.strokeStyle = tutCol; ctx.lineWidth = 2;
+          const bw = worldRect.w - 16, bh = 30 * fs, bx = worldRect.x + 8, by = worldRect.y + 34 * fs;
+          ctx.fillStyle = "rgba(14,18,28,0.92)"; ctx.strokeStyle = tutCol; ctx.lineWidth = 2;
           rr(ctx, bx, by, bw, bh, 8); ctx.fill(); ctx.stroke();
-          drawTextShadow(ctx, tutMsg, bx + bw / 2, by + bh / 2, 11.2 * fs, tutCol);
+          drawTextShadow(ctx, tutMsg, bx + bw / 2, by + bh / 2, 11.5 * fs, tutCol);
         }
       } else if (levelPhase === "REDRAW_PAUSE") { drawnPath = [[boxPos[0], boxPos[1]]]; drawnCumlen = [0]; }
       else loadLevel(currentLevelIdx, false);
@@ -2332,11 +2575,7 @@
 
   window.addEventListener("keydown", e => {
     unlockAudio();
-    if (enteringInitials) {
-      if (e.key === "Enter") { saveLevelHighscore(currentLevelIdx + 1, initialsChars.join(""), levelScore); enteringInitials = false; playSfx("blip"); }
-      else if (/^[a-zA-Z0-9]$/.test(e.key)) { initialsChars[initialsCursor] = e.key.toUpperCase(); initialsCursor = (initialsCursor + 1) % 3; }
-      return;
-    }
+    if (enteringInitials) return;
     const k = e.key.toLowerCase();
     if (appState === "PLAYING_LEVEL" && !settingsOpen) {
       if (k === "e" && (levelPhase === "PLANNING" || levelPhase === "REDRAW_PAUSE")) { eraserMode = !eraserMode; isDrawing = false; isErasing = false; }
@@ -2396,7 +2635,7 @@
     }
 
     // Update simulation
-    if (appState === "PLAYING_LEVEL" && !enteringInitials && !settingsOpen && cachedGeom) {
+    if (appState === "PLAYING_LEVEL" && !enteringInitials && !settingsOpen && !tutPopup && cachedGeom) {
       const { cfg, bsz, slitLeft, slitRight, obsRects } = cachedGeom;
       // Top Green FINISH gate hitbox
       const finishRect = { x: slitLeft, y: worldRect.y - 12, w: slitRight - slitLeft, h: 18 };
@@ -2475,14 +2714,44 @@
                 greenSauceQty++; if (gameMode !== "FREE") levelScore += 150;
                 spawnBurst(it.x, it.y, C.GREEN_SAUCE, 12);
                 addFloatingText(it.x, it.y - 10, gameMode === "FREE" ? "VERDE SAUCE!" : "+150 VERDE!", C.GREEN_SAUCE);
+                if (gameMode === "TUTORIAL" && !tutSeenGreen) {
+                  tutSeenGreen = true;
+                  tutPopup = {
+                    kind: "GREEN",
+                    title: "GREEN SAUCE GRABBED!",
+                    body: "Green Sauce PAUSES the map so you can redraw a new path from Blue! Tap the GREEN SAUCE button below to try it!",
+                    color: C.GREEN_SAUCE,
+                  };
+                  break;
+                }
               } else if (it.type === "RED") {
                 redSauceQty++; if (gameMode !== "FREE") levelScore += 150;
                 spawnBurst(it.x, it.y, C.RED_SAUCE, 12);
                 addFloatingText(it.x, it.y - 10, gameMode === "FREE" ? "FUEGO SAUCE!" : "+150 FUEGO!", C.RED_SAUCE);
+                if (gameMode === "TUTORIAL" && !tutSeenRed) {
+                  tutSeenRed = true;
+                  tutPopup = {
+                    kind: "RED",
+                    title: "RED SAUCE GRABBED!",
+                    body: "Red Sauce FREEZES all moving Red Blocks for 1.0 second! Tap the RED SAUCE button below to use it now!",
+                    color: C.RED_SAUCE,
+                  };
+                  break;
+                }
               } else {
                 cheeseCollected++; if (gameMode !== "FREE") levelScore += 200;
                 spawnBurst(it.x, it.y, C.CHEESE, 12);
                 addFloatingText(it.x, it.y - 10, gameMode === "FREE" ? "YUM! TACO!" : "+200 CHEESE!", C.CHEESE);
+                if (gameMode === "TUTORIAL" && !tutSeenCheese) {
+                  tutSeenCheese = true;
+                  tutPopup = {
+                    kind: "CHEESE",
+                    title: "CHEESE = +200 BONUS POINTS!",
+                    body: "Grabbing Cheese boosts your level score so you can set Top 3 high scores! Tap anywhere to keep going!",
+                    color: C.CHEESE,
+                  };
+                  break;
+                }
               }
             }
           }
@@ -2499,7 +2768,7 @@
               if (currentLevelIdx + 1 === LEVELS.length) saveData.completed = true;
               writeSave();
               if (qualifiesTop3(currentLevelIdx + 1, levelScore)) {
-                enteringInitials = true; initialsChars = ["A", "A", "A"]; initialsCursor = 0;
+                openInitialsModal();
               }
             }
             break;
@@ -2730,10 +2999,18 @@
         const pMult = gameMode === "FREE" ? freePlayerMult : 1.0;
         const speedPx = cfg.box_speed * pMult * worldRect.h;
         const totalLen = drawnCumlen[drawnCumlen.length - 1] || 0;
+        if (Math.abs(totalLen - cachedDotLen) > 0.5 || Math.abs(speedPx - cachedDotSpd) > 0.5) {
+          cachedDotLen = totalLen;
+          cachedDotSpd = speedPx;
+          cachedDotPts = [];
+          for (let tM = 0.5; tM * speedPx < totalLen; tM += 0.5) {
+            const pt = samplePointFast(drawnPath, drawnCumlen, tM * speedPx);
+            cachedDotPts.push([pt.x, pt.y]);
+          }
+        }
         ctx.fillStyle = "#fff5c3";
-        for (let tM = 0.5; tM * speedPx < totalLen; tM += 0.5) {
-          const pt = samplePointFast(drawnPath, drawnCumlen, tM * speedPx);
-          ctx.beginPath(); ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2); ctx.fill();
+        for (let i = 0; i < cachedDotPts.length; i++) {
+          ctx.beginPath(); ctx.arc(cachedDotPts[i][0], cachedDotPts[i][1], 3, 0, Math.PI * 2); ctx.fill();
         }
 
         const pPrev = drawnPath[drawnPath.length - 2], pLast = drawnPath[drawnPath.length - 1];
@@ -2937,6 +3214,31 @@
       drawTextShadow(ctx, `GREEN SAUCE (${greenSauceQty}) • REDRAW`, ui.greenR.x + ui.greenR.w / 2, ui.greenR.y + ui.greenR.h / 2, 11 * fs, greenSauceQty > 0 ? "#e6ffe6" : "#8f96a8");
 
       // --- OVERLAYS: LOST, OUT_OF_LIVES, WON ---
+            // --- HAND-HOLDING TUTORIAL ITEM CALLOUT POPUP ---
+      if (tutPopup) {
+        ctx.fillStyle = "rgba(8,10,16,0.58)";
+        ctx.fillRect(worldRect.x, worldRect.y, worldRect.w, worldRect.h);
+        const cw = worldRect.w - 28 * fs, ch = 128 * fs;
+        const cx = worldRect.x + 14 * fs;
+        const cy = worldRect.y + (tutPopup.kind === "CHEESE" ? worldRect.h * 0.34 : worldRect.h * 0.42);
+        ctx.fillStyle = "rgba(18,22,34,0.97)"; ctx.strokeStyle = tutPopup.color; ctx.lineWidth = 3;
+        rr(ctx, cx, cy, cw, ch, 12); ctx.fill(); ctx.stroke();
+        drawTextShadow(ctx, tutPopup.title, cx + cw / 2, cy + 24 * fs, 16 * fs, tutPopup.color);
+        drawWrappedText(ctx, tutPopup.body, cx + 14, cy + 44 * fs, cw - 28, 13 * fs, "#f0f4ff");
+
+        if (tutPopup.kind === "RED") {
+          ctx.strokeStyle = C.GOLD; ctx.lineWidth = 3.5;
+          rr(ctx, ui.redR.x - 2, ui.redR.y - 2, ui.redR.w + 4, ui.redR.h + 4, 10); ctx.stroke();
+          drawBouncingPointer(ctx, ui.redR.x + ui.redR.w / 2, ui.redR.y - 4 * fs, "down", C.RED_SAUCE, frame, "TAP RED SAUCE!");
+        } else if (tutPopup.kind === "GREEN") {
+          ctx.strokeStyle = C.GOLD; ctx.lineWidth = 3.5;
+          rr(ctx, ui.greenR.x - 2, ui.greenR.y - 2, ui.greenR.w + 4, ui.greenR.h + 4, 10); ctx.stroke();
+          drawBouncingPointer(ctx, ui.greenR.x + ui.greenR.w / 2, ui.greenR.y - 4 * fs, "down", C.GREEN_SAUCE, frame, "TAP GREEN SAUCE!");
+        } else if (tutPopup.kind === "CHEESE") {
+          drawBouncingPointer(ctx, worldRect.x + 70 * fs, SAFE_TOP + 48 * fs, "up", C.CHEESE, frame, "BONUS SCORE!");
+        }
+      }
+
       if ((levelPhase === "LOST" || levelPhase === "OUT_OF_LIVES" || levelPhase === "WON") && !enteringInitials && !settingsOpen) {
         ctx.fillStyle = "rgba(10,12,18,0.72)";
         ctx.fillRect(worldRect.x, worldRect.y, worldRect.w, worldRect.h);
@@ -3010,44 +3312,6 @@
           }
         }
         drawTextShadow(ctx, "Tap outside or ✕ to close", m.x + m.w / 2, m.y + m.h - 22 * fs, 12 * fs, "#9ea8bc");
-      }
-
-      // --- TOP 3 INITIALS MODAL ---
-      if (enteringInitials) {
-        ctx.fillStyle = "rgba(10,14,22,0.88)"; ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
-        const cw = frameRect.w - 32 * fs, ch = 330 * fs;
-        const cx = frameRect.x + 16 * fs, cy = (SCREEN_H - ch) / 2;
-        ctx.fillStyle = C.UI_BG; ctx.strokeStyle = C.GOLD; ctx.lineWidth = 3;
-        rr(ctx, cx, cy, cw, ch, 14); ctx.fill(); ctx.stroke();
-        drawTextShadow(ctx, "NEW TOP 3 SCORE!", fcx, cy + 36 * fs, 26 * fs, C.GOLD);
-        drawTextShadow(ctx, `Level ${currentLevelIdx + 1}: ${levelScore} pts`, fcx, cy + 74 * fs, 17 * fs, C.EMERALD);
-
-        initialsHitboxes = [];
-        const sw = 54 * fs, sh = 54 * fs, gap = 16 * fs;
-        const sx0 = fcx - (3 * sw + 2 * gap) / 2, sy = cy + 140 * fs;
-        for (let i = 0; i < 3; i++) {
-          const bx = sx0 + i * (sw + gap);
-          const upR = { x: bx, y: sy - 34 * fs, w: sw, h: 28 * fs };
-          const dnR = { x: bx, y: sy + sh + 6 * fs, w: sw, h: 28 * fs };
-          initialsHitboxes.push({ action: "up", idx: i, r: upR }, { action: "down", idx: i, r: dnR });
-
-          ctx.fillStyle = "#2d3748"; ctx.strokeStyle = C.UI_BORDER; ctx.lineWidth = 1.5;
-          rr(ctx, upR.x, upR.y, upR.w, upR.h, 5); ctx.fill(); ctx.stroke();
-          drawTextShadow(ctx, "▲", upR.x + sw / 2, upR.y + upR.h / 2, 13 * fs, "#fff");
-
-          ctx.fillStyle = "#1e2430"; ctx.strokeStyle = i === initialsCursor ? C.BLUE : C.UI_BORDER; ctx.lineWidth = 2;
-          rr(ctx, bx, sy, sw, sh, 6); ctx.fill(); ctx.stroke();
-          drawTextShadow(ctx, initialsChars[i], bx + sw / 2, sy + sh / 2, 30 * fs, "#fff");
-
-          ctx.fillStyle = "#2d3748"; ctx.strokeStyle = C.UI_BORDER; ctx.lineWidth = 1.5;
-          rr(ctx, dnR.x, dnR.y, dnR.w, dnR.h, 5); ctx.fill(); ctx.stroke();
-          drawTextShadow(ctx, "▼", dnR.x + sw / 2, dnR.y + dnR.h / 2, 13 * fs, "#fff");
-        }
-        const saveR = { x: fcx - 90 * fs, y: cy + ch - 54 * fs, w: 180 * fs, h: 40 * fs };
-        initialsHitboxes.push({ action: "save", r: saveR });
-        ctx.fillStyle = C.EMERALD; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
-        rr(ctx, saveR.x, saveR.y, saveR.w, saveR.h, 8); ctx.fill(); ctx.stroke();
-        drawTextShadow(ctx, "SAVE SCORE", saveR.x + saveR.w / 2, saveR.y + saveR.h / 2, 15 * fs, "#0f1612", "center", "rgba(255,255,255,0.4)");
       }
 
       // --- VERTICAL 4x5 LEVEL SELECT MODAL ---
