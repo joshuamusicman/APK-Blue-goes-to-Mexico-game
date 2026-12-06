@@ -4,8 +4,9 @@ Red Box Run: Border Crossing — Android APK (Full Vertical Portrait Edition)
 HOW TO BUILD Red_Box_Run.apk ON GITHUB
 --------------------------------------
 1. Unzip `Red_Box_Run_Android_GitHub.zip`.
-2. In your GitHub repo (keep your existing `Red_Vs_Blue.mp3`, `Defense_Remix.mp3`,
-   `Let_It_Go_Remix.mp3`, and `icon.png` in the repo root), upload and replace:
+2. In your GitHub repo, upload your 3 music tracks (`Red_Vs_Blue.ogg`,
+   `Defense_Remix.ogg`, `Let_It_Go_Remix.ogg` — `.mp3` also works) and `icon.png`,
+   and replace:
      - `index.html`
      - `package.json`
      - `capacitor.config.json`

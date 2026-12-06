@@ -47,7 +47,7 @@
 
   let SCREEN_W = window.innerWidth || 412;
   let SCREEN_H = window.innerHeight || 915;
-  let DPR = Math.min(window.devicePixelRatio || 1, 2);
+  let DPR = Math.min(window.devicePixelRatio || 1, 4);
 
   // Safe area insets (notches / Android navigation bars)
   const SAFE_TOP = 8;
@@ -180,9 +180,9 @@
   let audioUnlocked = false;
 
   const MUSIC_TRACKS = [
-    { name: "Red Vs Blue", file: "Red_Vs_Blue.mp3" },
-    { name: "Defense",     file: "Defense_Remix.mp3" },
-    { name: "Let It Go",   file: "Let_It_Go_Remix.mp3" },
+    { name: "Red Vs Blue", stem: "Red_Vs_Blue" },
+    { name: "Defense",     stem: "Defense_Remix" },
+    { name: "Let It Go",   stem: "Let_It_Go_Remix" },
   ];
   const MUSIC_MODES = ["RANDOM", "Red Vs Blue", "Defense", "Let It Go"];
   let musicModeIdx = 0;
@@ -223,15 +223,24 @@
       loopForever = true;
     }
     currentTrackName = chosen.name;
-    bgmAudio = new Audio(chosen.file);
-    bgmAudio.volume = musicVolume;
-    bgmAudio.loop = loopForever;
-    if (!loopForever) {
-      bgmAudio.onended = () => {
-        if (MUSIC_MODES[musicModeIdx] === "RANDOM") loadAndPlayMusic(true);
+    const playExt = (extIdx) => {
+      const exts = [".ogg", ".mp3"];
+      if (extIdx >= exts.length) return;
+      const aud = new Audio(chosen.stem + exts[extIdx]);
+      aud.volume = musicVolume;
+      aud.loop = loopForever;
+      aud.onerror = () => {
+        if (bgmAudio === aud) playExt(extIdx + 1);
       };
-    }
-    bgmAudio.play().catch(() => {});
+      if (!loopForever) {
+        aud.onended = () => {
+          if (MUSIC_MODES[musicModeIdx] === "RANDOM") loadAndPlayMusic(true);
+        };
+      }
+      bgmAudio = aud;
+      aud.play().catch(() => {});
+    };
+    playExt(0);
   }
 
   function cycleMusicMode() {
@@ -474,6 +483,19 @@
       ] },
   ];
 
+  const TUTORIAL_LEVEL = {
+    name: "0. Border Training (Tutorial)",
+    start_y: 0.50, slit_y: 0.50, slit_h: 0.22, box_speed: 0.26, gang_chance: 0.0,
+    obstacles: [[0.48, 0.00, 0.08, 0.20], [0.48, 0.80, 0.08, 0.20]],
+    platforms: [
+      { mode:"pingpong", shape:"rect", waypoints:[[0.56,0.22],[0.56,0.78]], w:0.055, h:0.16, speed:0.24, phase:0.25 },
+    ],
+    droppers: [],
+  };
+  function getLevelCfg(idx) {
+    return (gameMode === "TUTORIAL") ? TUTORIAL_LEVEL : LEVELS[idx];
+  }
+
   const INTRO_STEPS = [
     { scene:"approach",     speaker:"BLUE",        color:C.BLUE,   text:'"Finally! Vacation time! Warm sun, beaches, and authentic street tacos... Mexico, here I come!"' },
     { scene:"cross_border", speaker:"BLUE",        color:C.BLUE,   text:'"Right across the border sign—I can already smell the carne asada from here!"' },
@@ -676,8 +698,10 @@
 
   function makeHotSauceSprite(sz, kind) {
     const off = document.createElement("canvas");
-    off.width = sz; off.height = sz;
+    off.width = Math.round(sz * DPR); off.height = Math.round(sz * DPR);
+    off.logicalW = sz; off.logicalH = sz;
     const g = off.getContext("2d");
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
     const cx = sz / 2, cy = sz / 2, s = sz / 48;
     const isGreen = kind === "GREEN";
 
@@ -747,15 +771,17 @@
   }
 
   function ensurePickupSprites(scale) {
-    const key = Math.round(scale * 20);
+    const key = `${Math.round(scale * 20)}@${DPR.toFixed(2)}`;
     if (cheeseSprite && tacoSprite && redSauceSprite && greenSauceSprite && spriteScaleKey === key) return;
     spriteScaleKey = key;
 
     const sz = Math.max(40, Math.round(48 * scale));
-    // 1. Detailed 3D Swiss/Cheddar Cheese Wedge
+    // 1. Detailed 3D Swiss/Cheddar Cheese Wedge (native DPR!)
     const c1 = document.createElement("canvas");
-    c1.width = sz; c1.height = sz;
+    c1.width = Math.round(sz * DPR); c1.height = Math.round(sz * DPR);
+    c1.logicalW = sz; c1.logicalH = sz;
     const g = c1.getContext("2d");
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
     const cx = sz / 2, cy = sz / 2, s = sz / 44;
 
     g.fillStyle = "rgba(255,210,55,0.24)";
@@ -797,8 +823,10 @@
 
     // 2. Detailed Street Taco with Lime Wedge
     const c2 = document.createElement("canvas");
-    c2.width = sz; c2.height = sz;
+    c2.width = Math.round(sz * DPR); c2.height = Math.round(sz * DPR);
+    c2.logicalW = sz; c2.logicalH = sz;
     const t = c2.getContext("2d");
+    t.setTransform(DPR, 0, 0, DPR, 0, 0);
     t.fillStyle = "rgba(255,200,70,0.22)";
     t.beginPath(); t.arc(cx, cy + s, 17 * s, 0, Math.PI * 2); t.fill();
     t.fillStyle = "rgba(30,18,8,0.38)";
@@ -929,8 +957,9 @@
     const w = Math.max(1, Math.round(wrect.w));
     const h = Math.max(1, Math.round(wrect.h));
     const off = document.createElement("canvas");
-    off.width = w; off.height = h;
+    off.width = Math.round(w * DPR); off.height = Math.round(h * DPR);
     const g = off.getContext("2d");
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
     const theme = getLevelTheme(lvlIdx);
     const themeId = Math.floor(lvlIdx / 4);
     const rng = makeRng(700 + lvlIdx * 97);
@@ -1485,11 +1514,12 @@
   }
 
   function getDesertBackdrop(w, h, festive, scale) {
-    const key = `${w}x${h}_${festive ? 1 : 0}`;
+    const key = `${w}x${h}_${festive ? 1 : 0}@${DPR.toFixed(2)}`;
     if (desertCache[key]) return desertCache[key];
     const off = document.createElement("canvas");
-    off.width = w; off.height = h;
+    off.width = Math.round(w * DPR); off.height = Math.round(h * DPR);
     const g = off.getContext("2d");
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
     const hy = h * 0.58;
     const sky = g.createLinearGradient(0, 0, 0, hy);
     sky.addColorStop(0, "#1c183a");
@@ -1558,10 +1588,12 @@
   function layoutUI() {
     SCREEN_W = window.innerWidth || 412;
     SCREEN_H = window.innerHeight || 915;
-    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    DPR = Math.min(window.devicePixelRatio || 1, 4);
     canvas.width = Math.round(SCREEN_W * DPR);
     canvas.height = Math.round(SCREEN_H * DPR);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
 
     // Full vertical phone frame (if opened on a wide desktop monitor, center a sleek 9:18 vertical column!)
     const maxFrameW = Math.min(SCREEN_W, Math.round(SCREEN_H * 0.62));
@@ -1686,6 +1718,7 @@
 
   const EXPLORE_GX = 30, EXPLORE_GY = 40;
   let visitedCells = new Set();
+  let tutUsedPause = false, tutUsedErase = false, tutUsedRed = false, tutUsedGreen = false;
   let levelScore = 0, cheeseCollected = 0;
   let floatingTexts = [];
 
@@ -1712,7 +1745,7 @@
   }
 
   function computeLevelGeometry(idx) {
-    const cfg = LEVELS[idx];
+    const cfg = getLevelCfg(idx);
     const bsz = getBoxSize();
     // Start near BOTTOM, green FINISH slit at TOP!
     const [sx, sy] = normToWorld(0.075, cfg.start_y);
@@ -1752,6 +1785,16 @@
   }
 
   function generateLevelPickups(lvlIdx, obsRects) {
+    if (gameMode === "TUTORIAL") {
+      const [cX, cY] = normToWorld(0.24, 0.36);
+      const [rX, rY] = normToWorld(0.38, 0.62);
+      const [gX, gY] = normToWorld(0.72, 0.42);
+      return [
+        { type: "CHEESE", x: cX, y: cY, collected: false },
+        { type: "RED",    x: rX, y: rY, collected: false },
+        { type: "GREEN",  x: gX, y: gY, collected: false },
+      ];
+    }
     const rng = makeRng(2026 + lvlIdx * 131);
     const items = [];
     const desired = ["GREEN", "RED", "CHEESE", "CHEESE", "CHEESE"];
@@ -1822,7 +1865,7 @@
     isDrawing = false; isErasing = false; eraserMode = false;
     activePointerId = null;
 
-    const cfg = LEVELS[idx];
+    const cfg = getLevelCfg(idx);
     platTimes = cfg.platforms.map(() => 0);
     blockStates = {};
     cfg.platforms.forEach((_, i) => { blockStates[i] = "normal"; });
@@ -1833,6 +1876,7 @@
     ambushBanner = ""; ambushBannerTimer = 0;
     greenSauceQty = 0; redSauceQty = 0; freezeTimer = 0;
     visitedCells.clear();
+    tutUsedPause = false; tutUsedErase = false; tutUsedRed = false; tutUsedGreen = false;
     levelScore = 0; cheeseCollected = 0;
     floatingTexts = [];
     boxDist = 0; boxVel = [0, -1]; boxTrail = [];
@@ -1949,6 +1993,7 @@
     if (levelPhase !== "RUNNING") return;
     if (redSauceQty <= 0) { hintMsg = "No Red Sauce yet! Grab a Fuego bottle first."; hintTimer = 1.8; return; }
     redSauceQty--;
+    tutUsedRed = true;
     freezeTimer = 1.0;
     playSfx("powerup");
     addFloatingText(boxPos[0], boxPos[1] - 20, "RED SAUCE! FROZEN 1s!", C.RED_SAUCE);
@@ -1959,6 +2004,7 @@
     if (levelPhase !== "RUNNING") return;
     if (greenSauceQty <= 0) { hintMsg = "No Green Sauce yet! Grab a Verde bottle first."; hintTimer = 1.8; return; }
     greenSauceQty--;
+    tutUsedGreen = true;
     levelPhase = "REDRAW_PAUSE";
     drawnPath = [[boxPos[0], boxPos[1]]];
     drawnCumlen = [0];
@@ -2018,6 +2064,11 @@
   }
 
   function advanceAfterWin() {
+    if (gameMode === "TUTORIAL") {
+      appState = "MODE_MENU";
+      playSfx("blip");
+      return;
+    }
     if (currentLevelIdx + 1 >= LEVELS.length) {
       if (gameMode === "SPEEDRUN") {
         if (saveData.best_speedrun_time === null || speedrunFinalTime < saveData.best_speedrun_time) {
@@ -2145,7 +2196,7 @@
     if (inRect(pt, ui.settingsBtn)) { settingsOpen = true; playSfx("blip"); return; }
     if (inRect(pt, ui.modesBtn))    { appState = "MODE_MENU"; playSfx("blip"); return; }
     if (inRect(pt, ui.levelsBtn)) {
-      if (gameMode === "SPEEDRUN" || gameMode === "LIVES") { hintMsg = `Level Select disabled in ${gameMode} mode!`; hintTimer = 2.0; }
+      if (gameMode === "SPEEDRUN" || gameMode === "LIVES" || gameMode === "TUTORIAL") { hintMsg = `Level Select disabled in ${gameMode} mode!`; hintTimer = 2.0; }
       else { appState = "LEVEL_SELECT"; playSfx("blip"); }
       return;
     }
@@ -2169,7 +2220,41 @@
     }
     if (inRect(pt, ui.clearR)) {
       if (levelPhase === "OUT_OF_LIVES") { livesLeft = livesMax; loadLevel(0); }
-      else if (levelPhase === "REDRAW_PAUSE") { drawnPath = [[boxPos[0], boxPos[1]]]; drawnCumlen = [0]; }
+      else if (gameMode === "TUTORIAL" && levelPhase !== "WON" && levelPhase !== "LOST") {
+        let tutMsg = "";
+        let tutCol = C.GOLD;
+        if (levelPhase === "PLANNING") {
+          if (drawnPath.length < 3) {
+            tutMsg = "1/5: Drag UP from Blue to start drawing!";
+          } else if (!tutUsedPause) {
+            tutMsg = "2/5: Lift & grab the glowing tip to continue!";
+          } else if (!tutUsedErase) {
+            tutMsg = "3/5: Try ERASER (or 2-Finger Drag) or hit START RUN!";
+          } else {
+            tutMsg = "3/5: Draw through Cheese & Sauces to FINISH -> START RUN!";
+            tutCol = C.EMERALD;
+          }
+        } else if (levelPhase === "RUNNING") {
+          if (redSauceQty > 0 && !tutUsedRed) {
+            tutMsg = "4/5: Tap screen or RED SAUCE to FREEZE blocks (1s)!";
+            tutCol = C.RED_SAUCE;
+          } else if (greenSauceQty > 0 && !tutUsedGreen) {
+            tutMsg = "5/5: 2-Finger Tap or GREEN SAUCE to PAUSE & REDRAW!";
+            tutCol = C.GREEN_SAUCE;
+          } else {
+            tutMsg = "Grab the Red & Green Sauce bottles on your way up!";
+          }
+        } else if (levelPhase === "REDRAW_PAUSE") {
+          tutMsg = "NICE! Draw around the guard to FINISH & tap RESUME!";
+          tutCol = C.GREEN_SAUCE;
+        }
+        if (tutMsg) {
+          const bw = worldRect.w - 16, bh = 32 * fs, bx = worldRect.x + 8, by = worldRect.y + 30 * fs;
+          ctx.fillStyle = "rgba(16,20,30,0.92)"; ctx.strokeStyle = tutCol; ctx.lineWidth = 2;
+          rr(ctx, bx, by, bw, bh, 8); ctx.fill(); ctx.stroke();
+          drawTextShadow(ctx, tutMsg, bx + bw / 2, by + bh / 2, 11.2 * fs, tutCol);
+        }
+      } else if (levelPhase === "REDRAW_PAUSE") { drawnPath = [[boxPos[0], boxPos[1]]]; drawnCumlen = [0]; }
       else loadLevel(currentLevelIdx, false);
       playSfx("blip");
       return;
@@ -2239,7 +2324,7 @@
 
   function endPointer(e) {
     activePointers.delete(e.pointerId);
-    if (e.pointerId === activePointerId) { isDrawing = false; isErasing = false; activePointerId = null; }
+    if (e.pointerId === activePointerId) { if (isDrawing && drawnPath.length > 4) tutUsedPause = true; if (isErasing) tutUsedErase = true; isDrawing = false; isErasing = false; activePointerId = null; }
     if (activePointers.size === 0) { draggingMusic = false; draggingSfx = false; }
   }
   canvas.addEventListener("pointerup", endPointer);
@@ -2409,7 +2494,7 @@
             }
             playSfx("win");
             spawnBurst(smp.x, smp.y, C.EMERALD, 30);
-            if (gameMode !== "FREE") {
+            if (gameMode !== "FREE" && gameMode !== "TUTORIAL") {
               if (currentLevelIdx + 2 > saveData.unlocked_level) saveData.unlocked_level = Math.min(20, currentLevelIdx + 2);
               if (currentLevelIdx + 1 === LEVELS.length) saveData.completed = true;
               writeSave();
@@ -2474,7 +2559,7 @@
     const fcx = frameRect.x + frameRect.w / 2;
 
     if (appState === "MODE_MENU") {
-      ctx.drawImage(getDesertBackdrop(frameRect.w, SCREEN_H, false, fs), frameRect.x, 0);
+      ctx.drawImage(getDesertBackdrop(frameRect.w, SCREEN_H, false, fs), frameRect.x, 0, frameRect.w, SCREEN_H);
       ctx.fillStyle = "rgba(10,12,20,0.72)"; ctx.fillRect(frameRect.x, 0, frameRect.w, SCREEN_H);
 
       drawTextShadow(ctx, "RED BOX RUN", fcx, SAFE_TOP + 54 * fs, 36 * fs, C.RED);
@@ -2484,14 +2569,15 @@
         ? `Best: ${formatTimer(saveData.best_speedrun_time)} (${saveData.best_speedrun_attempts} tries)`
         : "Timed L1-L20 + Attempts";
       const cards = [
+        ["TUTORIAL", "TUTORIAL LEVEL", "Learn Drawing, Eraser & Hot Sauces (15s)", C.GOLD],
         ["CAMPAIGN", "CAMPAIGN MODE", "20 Levels + Cutscenes + High Scores", C.RED],
         ["SPEEDRUN", "SPEEDRUN MODE", srSub, C.ORANGE],
         ["LIVES",    `LIVES MODE (${livesMax} Lives)`, "Run out of lives -> reset to Level 1!", C.EMERALD],
         ["FREE",     "FREE / SANDBOX MODE", "Any Level • Tacos • Custom Speeds", C.BLUE],
       ];
       modeBtnRects = {};
-      const cw = frameRect.w - 36 * fs, ch = Math.min(116 * fs, (SCREEN_H - 220 * fs) / 4.3), gap = 14 * fs;
-      const sx = frameRect.x + 18 * fs, sy0 = SAFE_TOP + 126 * fs;
+      const cw = frameRect.w - 36 * fs, ch = Math.min(96 * fs, (SCREEN_H - 210 * fs) / 5.4), gap = 10 * fs;
+      const sx = frameRect.x + 18 * fs, sy0 = SAFE_TOP + 118 * fs;
 
       cards.forEach(([key, title, desc, col], i) => {
         const cr = { x: sx, y: sy0 + i * (ch + gap), w: cw, h: ch };
@@ -2518,7 +2604,7 @@
       const steps = appState === "INTRO" ? INTRO_STEPS : OUTRO_STEPS;
       const step = steps[Math.min(cutsceneStep, steps.length - 1)];
       const sc = step.scene;
-      ctx.drawImage(getDesertBackdrop(frameRect.w, SCREEN_H, appState === "OUTRO", fs), frameRect.x, 0);
+      ctx.drawImage(getDesertBackdrop(frameRect.w, SCREEN_H, appState === "OUTRO", fs), frameRect.x, 0, frameRect.w, SCREEN_H);
       if (appState === "OUTRO") {
         for (let i = 0; i < 9; i++) {
           const lx = frameRect.x + ((i + 0.5) * frameRect.w) / 9;
@@ -2569,7 +2655,7 @@
       drawTextShadow(ctx, `Scene ${cutsceneStep + 1}/${steps.length}  •  Tap to Continue`, bx + bw - 14, by + bh - 16 * fs, 11.5 * fs, "#b4bed2", "right");
 
     } else if (appState === "CAMPAIGN_COMPLETE") {
-      ctx.drawImage(getDesertBackdrop(frameRect.w, SCREEN_H, true, fs), frameRect.x, 0);
+      ctx.drawImage(getDesertBackdrop(frameRect.w, SCREEN_H, true, fs), frameRect.x, 0, frameRect.w, SCREEN_H);
       ctx.fillStyle = "rgba(12,16,24,0.75)"; ctx.fillRect(frameRect.x, 0, frameRect.w, SCREEN_H);
       const cw = frameRect.w - 32 * fs, ch = 300 * fs;
       const cx = frameRect.x + 16 * fs, cy = (SCREEN_H - ch) / 2;
@@ -2589,14 +2675,14 @@
 
       // --- TOP COMPACT PORTRAIT HUD BAR ---
       const lx = worldRect.x + 2;
-      drawTextShadow(ctx, `LVL ${currentLevelIdx + 1}/20 • ${cfg.name.split(". ").slice(1).join(". ")}`, lx, SAFE_TOP + 16 * fs, 14.5 * fs, C.GOLD, "left");
+      drawTextShadow(ctx, gameMode === "TUTORIAL" ? "BORDER TRAINING • TUTORIAL" : `LVL ${currentLevelIdx + 1}/20 • ${cfg.name.split(". ").slice(1).join(". ")}`, lx, SAFE_TOP + 16 * fs, 14.5 * fs, C.GOLD, "left");
 
       let subHud = `${theme.name}`;
       if (gameMode === "SPEEDRUN") {
         const srNow = (levelPhase === "WON" && currentLevelIdx + 1 === LEVELS.length) ? speedrunFinalTime : (performance.now() / 1000 - speedrunStartTime);
         subHud = `TIME ${formatTimer(srNow)}  •  TRIES ${totalAttempts}`;
       } else if (gameMode === "LIVES") subHud = `LIVES ${livesLeft}/${livesMax}  •  SCORE ${levelScore}`;
-      else if (gameMode === "FREE") subHud = `SANDBOX  •  TACOS ${cheeseCollected}`;
+      else if (gameMode === "TUTORIAL") subHud = `PRACTICE  •  CHEESE ${cheeseCollected}  •  SAUCES ${redSauceQty + greenSauceQty}`; else if (gameMode === "FREE") subHud = `SANDBOX  •  TACOS ${cheeseCollected}`;
       else subHud = `SCORE ${levelScore}  •  CHEESE ${cheeseCollected}`;
       drawTextShadow(ctx, subHud, lx, SAFE_TOP + 38 * fs, 12 * fs, "#dce4f5", "left");
 
@@ -2612,7 +2698,7 @@
       }
 
       // --- VERTICAL PLAYFIELD ---
-      if (levelBgCanvas) ctx.drawImage(levelBgCanvas, worldRect.x, worldRect.y);
+      if (levelBgCanvas) ctx.drawImage(levelBgCanvas, worldRect.x, worldRect.y, worldRect.w, worldRect.h);
       drawArenaAnimatedDetails(ctx, worldRect, currentLevelIdx, frame, fs);
 
       // Detailed Pickups (Cheese/Taco + Hot Sauce Bottles!)
@@ -2622,7 +2708,7 @@
         const spr = it.type === "GREEN" ? greenSauceSprite
                   : it.type === "RED" ? redSauceSprite
                   : (gameMode === "FREE" ? tacoSprite : cheeseSprite);
-        if (spr) ctx.drawImage(spr, it.x - spr.width / 2, it.y + bob - spr.height / 2);
+        if (spr) { const sw = spr.logicalW || spr.width, sh = spr.logicalH || spr.height; ctx.drawImage(spr, it.x - sw / 2, it.y + bob - sh / 2, sw, sh); }
         const sp = (frame + Math.floor(it.x + it.y)) % 48;
         if (sp < 14) {
           const sx = it.x + 8 * fs, sy = it.y + bob - 10 * fs, r = (sp < 7 ? 4 : 2) * fs;
@@ -2864,9 +2950,12 @@
           drawTextShadow(ctx, loseReason, cx, cy + 6 * fs, 14 * fs, "#f0f0f5");
           drawTextShadow(ctx, "Tap RETRY to keep path • Tap CLEAR to redraw", cx, cy + 44 * fs, 12.5 * fs, C.GOLD);
         } else {
-          drawTextShadow(ctx, currentLevelIdx + 1 === LEVELS.length ? "FINAL LEVEL CLEARED!" : `LEVEL ${currentLevelIdx + 1} CLEARED!`, cx, cy - 40 * fs, 28 * fs, C.EMERALD);
-          drawTextShadow(ctx, gameMode === "FREE" ? "Free Mode Complete!" : `Level Score: ${levelScore} pts`, cx, cy + 6 * fs, 19 * fs, C.GOLD);
-          drawTextShadow(ctx, currentLevelIdx + 1 === LEVELS.length ? "Tap for Ending Animation!" : "Tap arena or NEXT LEVEL", cx, cy + 46 * fs, 14 * fs, "#e6ebf5");
+          const wTitle = gameMode === "TUTORIAL" ? "TUTORIAL COMPLETE!" : (currentLevelIdx + 1 === LEVELS.length ? "FINAL LEVEL CLEARED!" : `LEVEL ${currentLevelIdx + 1} CLEARED!`);
+          const wSub   = gameMode === "TUTORIAL" ? "You've mastered drawing, erasing & sauces!" : (gameMode === "FREE" ? "Free Mode Complete!" : `Level Score: ${levelScore} pts`);
+          const wHint  = gameMode === "TUTORIAL" ? "Tap to return to Mode Menu" : (currentLevelIdx + 1 === LEVELS.length ? "Tap for Ending Animation!" : "Tap arena or NEXT LEVEL");
+          drawTextShadow(ctx, wTitle, cx, cy - 40 * fs, 28 * fs, C.EMERALD);
+          drawTextShadow(ctx, wSub, cx, cy + 6 * fs, 16 * fs, C.GOLD);
+          drawTextShadow(ctx, wHint, cx, cy + 46 * fs, 14 * fs, "#e6ebf5");
         }
       }
 
