@@ -6,6 +6,11 @@
 <meta name="theme-color" content="#0e0f16" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Red Box Run" />
+<link rel="manifest" href="./manifest.json" />
+<link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+<link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
 <title>Red Box Run: Border Crossing</title>
 <style>
   * {
@@ -19,7 +24,11 @@
     padding: 0;
     width: 100%;
     height: 100%;
+    height: 100dvh;
+    position: fixed;
+    inset: 0;
     overflow: hidden;
+    overscroll-behavior: none;
     background: #0e0f16;
     font-family: Arial, Helvetica, sans-serif;
     touch-action: none;
@@ -28,7 +37,39 @@
     display: block;
     width: 100vw;
     height: 100vh;
+    height: 100dvh;
     touch-action: none;
+  }
+  #iosInstallBanner {
+    display: none;
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    z-index: 60;
+    background: rgba(20, 26, 38, 0.96);
+    border: 2px solid #ffd746;
+    border-radius: 14px;
+    padding: 11px 14px;
+    color: #f4f7ff;
+    font-size: 13px;
+    line-height: 1.35;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  #iosInstallBanner b { color: #ffd746; }
+  #iosInstallClose {
+    background: #2b3548;
+    color: #ffffff;
+    border: 1px solid #607090;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 13px;
+    font-weight: bold;
+    cursor: pointer;
+    flex-shrink: 0;
   }
   #initialsOverlay {
     display: none;
@@ -108,6 +149,10 @@
 <body>
 <canvas id="gameCanvas"></canvas>
 <audio id="bgmFallback" preload="auto" playsinline></audio>
+<div id="iosInstallBanner">
+  <div><b>Install on iPhone:</b> Tap <b>Share</b> (square with up arrow) &rarr; <b>Add to Home Screen</b> for full-screen play!</div>
+  <button id="iosInstallClose" type="button">OK</button>
+</div>
 <div id="initialsOverlay">
   <div id="initialsCard">
     <h2>NEW TOP 3 SCORE!</h2>
@@ -3666,6 +3711,27 @@
   layoutUI();
   loadLevel(0);
   requestAnimationFrame(tick);
+  // --- iOS Safari Home-Screen Install Banner + Offline Service Worker ---
+  try {
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const isStandalone = (window.navigator.standalone === true) || window.matchMedia("(display-mode: standalone)").matches;
+    const banner = document.getElementById("iosInstallBanner");
+    const closeBtn = document.getElementById("iosInstallClose");
+    if (isIOS && !isStandalone && banner && !localStorage.getItem("rbr_ios_tip_dismissed")) {
+      banner.style.display = "flex";
+      banner.addEventListener("pointerdown", e => e.stopPropagation());
+      closeBtn.addEventListener("click", e => {
+        e.stopPropagation();
+        banner.style.display = "none";
+        try { localStorage.setItem("rbr_ios_tip_dismissed", "1"); } catch (_) {}
+      });
+    }
+    if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+  } catch (_) {}
 })();
 </script>
 </body>

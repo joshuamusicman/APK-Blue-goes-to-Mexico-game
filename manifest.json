@@ -1,0 +1,25 @@
+{
+  "name": "Red Box Run: Border Crossing",
+  "short_name": "Red Box Run",
+  "description": "Draw Blue's path across 20 Mexican gauntlets, dodge the Red Block Gang, and use Red & Green hot sauce power-ups!",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0e0f16",
+  "theme_color": "#0e0f16",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
