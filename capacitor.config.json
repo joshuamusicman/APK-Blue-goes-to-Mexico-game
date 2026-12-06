@@ -1,8 +1,10 @@
 {
-  "appId": "com.bluegoestomexico.game",
-  "appName": "Blue Goes to Mexico",
+  "appId": "com.bluegoestomexico.redboxrun",
+  "appName": "Red Box Run",
   "webDir": "www",
+  "bundledWebRuntime": false,
   "android": {
-    "backgroundColor": "#0e1017"
+    "allowMixedContent": true,
+    "backgroundColor": "#0e0f16"
   }
 }

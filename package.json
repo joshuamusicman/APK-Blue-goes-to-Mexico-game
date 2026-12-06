@@ -1,9 +1,10 @@
 {
-  "name": "red-box-run",
-  "version": "1.0.0",
-  "description": "Red Box Run: Border Crossing - 20-Level Android Game",
+  "name": "red-box-run-border-crossing",
+  "version": "2.0.0",
+  "description": "Red Box Run: Border Crossing (20-Level Android Game via Capacitor)",
+  "private": true,
   "scripts": {
-    "build": "echo Ready"
+    "cap:sync": "npx cap sync android"
   },
   "dependencies": {
     "@capacitor/android": "^6.1.2",
