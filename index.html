@@ -130,16 +130,32 @@
     border-color: #ffd746;
     box-shadow: 0 0 12px rgba(255, 215, 70, 0.45);
   }
+  #initialsBtnRow {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    margin-top: 18px;
+  }
   #initialsSaveBtn {
-    display: block;
-    width: 186px;
+    flex: 1.3;
     height: 44px;
-    margin: 18px auto 0 auto;
     border-radius: 10px;
     border: 2px solid #ffffff;
     background: #2de17d;
     color: #0f1612;
-    font-size: 16px;
+    font-size: 15px;
+    font-weight: bold;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  #initialsSkipBtn {
+    flex: 0.9;
+    height: 44px;
+    border-radius: 10px;
+    border: 2px solid #6c7a96;
+    background: #222938;
+    color: #dce4f4;
+    font-size: 15px;
     font-weight: bold;
     cursor: pointer;
     touch-action: manipulation;
@@ -159,7 +175,10 @@
     <div id="initialsScoreLbl">Level 1: 0 pts</div>
     <div id="initialsSubLbl">Tap below to type your 3 initials:</div>
     <input id="initialsInput" type="text" maxlength="3" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="done" placeholder="AAA" />
-    <button id="initialsSaveBtn" type="button">SAVE SCORE</button>
+    <div id="initialsBtnRow">
+      <button id="initialsSkipBtn" type="button">SKIP</button>
+      <button id="initialsSaveBtn" type="button">SAVE SCORE</button>
+    </div>
   </div>
 </div>
 
@@ -2201,6 +2220,7 @@
   const initialsScoreLbl = document.getElementById("initialsScoreLbl");
   const initialsInput = document.getElementById("initialsInput");
   const initialsSaveBtn = document.getElementById("initialsSaveBtn");
+  const initialsSkipBtn = document.getElementById("initialsSkipBtn");
 
   function openInitialsModal() {
     enteringInitials = true;
@@ -2224,14 +2244,19 @@
     try { initialsInput.blur(); } catch (_) {}
   }
 
-  initialsOverlay.addEventListener("pointerdown", e => e.stopPropagation());
+  initialsOverlay.addEventListener("pointerdown", e => {
+    e.stopPropagation();
+    if (e.target === initialsOverlay) closeInitialsModal(false);
+  });
   initialsInput.addEventListener("input", () => {
     initialsInput.value = initialsInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3);
   });
   initialsInput.addEventListener("keydown", e => {
     if (e.key === "Enter") { e.preventDefault(); closeInitialsModal(true); }
+    else if (e.key === "Escape") { e.preventDefault(); closeInitialsModal(false); }
   });
   initialsSaveBtn.addEventListener("click", e => { e.stopPropagation(); closeInitialsModal(true); });
+  initialsSkipBtn.addEventListener("click", e => { e.stopPropagation(); closeInitialsModal(false); });
 
   let drawnPath = [], drawnCumlen = [];
   let initialDrawnPath = [], initialDrawnCumlen = [];

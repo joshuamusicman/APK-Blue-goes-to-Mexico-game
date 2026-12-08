@@ -1,4 +1,4 @@
-const CACHE_NAME = "red-box-run-v4";
+const CACHE_NAME = "red-box-run-v7";
 const CORE_ASSETS = [
   "./",
   "./index.html",
